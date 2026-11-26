@@ -4,7 +4,7 @@
 
 **ChatGPT web enhancements, Codex project workflows, and local utilities.**
 
-Readable, editable rules and tools for stating goals, verifying work, and resuming in another conversation.
+Let scripts handle fixed checks so AI does less repetitive work, while preserving understanding, necessary verification, and human confirmation.
 
 [简体中文](README.md) | **English**
 
@@ -35,12 +35,6 @@ Readable, editable rules and tools for stating goals, verifying work, and resumi
 
 > [!TIP]
 > **Maintenance status: active.** New workflows, troubleshooting notes, and local tools are added after verification. See the [changelog](CHANGELOG.md) and commit history for the actual record.
-
-### Next update preview: less repetitive work for the AI
-
-We plan to package selected deterministic, verifiable workflow steps as scripts that the AI can call on demand through the existing natural-language interface. Understanding, reasoning, decisions, and required human confirmation remain outside those fixed steps. The goal is to reduce repetitive operations, waiting, and token use; benefits must be measured, and equivalent results across models are not guaranteed.
-
-Windows is the primary validation environment. Local script execution on iOS is not currently promised, and iOS support must not be confused with macOS support. Existing text-based procedures remain available when a new entry point has not passed compatibility checks; users are not required to install a new runtime or switch to a command line. This is a preview, not the rollout of this refactor. A separate tag will preserve the pre-refactor version, which remains subject to its original environment requirements and does not imply existing iOS support.
 
 ## Start here
 
@@ -84,28 +78,20 @@ The detailed manuals are currently written in Chinese. This page is an evaluatio
 
 The detailed rules remain canonical in Chinese. Use the [English entry](总指挥工作流/第二代总指挥的工作模式/docs/ENGLISH_ENTRY.md) for stable orientation, terminology, and the minimum route into the workflow. It is intentionally not a full parallel translation; when a rule matters, re-check the current Chinese source.
 
-## What this update does for you
+## Capabilities and entry points
 
-- **Temporary workspaces get a clear closeout:** when a task finishes, pauses, or changes purpose, check that its work is preserved and whether anything still uses the workspace, then record retention or cleanup candidates and the responsible actor. An unarchived chat does not by itself require permanent directory retention; the inspector never deletes anything.
-- **Latest means more than a version label:** the [deployment checks](总指挥工作流/第二代总指挥的工作模式/02-总指挥核心规则.md#低信息部署请求与运行身份交付门禁) cover relevant committed, uncommitted, and unarchived work, then verify what the service and client actually load. Missing work must be disclosed, rather than silently replaced with an older result.
-- **Clearer execution reports:** explain the actual outcome and completion boundary, disclose unfinished or blocked work, and finish with one next-step recommendation. Simple questions do not require five fixed sections.
-- **Bounded temporary collaboration:** reuse existing collaborators first; new temporary help defaults to an internal assistant. A separate conversation needs an explicit request. Model and token choices consider necessary quality and total task cost, without fixed savings promises.
-- **Scoped handoff amendments:** specific operator-confirmed deletions can enter controlled verification; other unexpected changes remain rejected. The process cannot impersonate an outgoing writer or restart its scheduling.
+The repository provides both rules and tools that check fixed facts, from task intake through verification and checkpointing. The table distinguishes what scripts do from what rules require.
 
-These are changes to the public rules and checks, not proof that every conversation has adopted them or that a real project passed deployment, feature, or professional acceptance. See the [changelog](CHANGELOG.md) for the evidence boundaries.
-
-## What the commander workflow provides
-
-Collaboration follows a clear path: state a goal, implement and verify, save a checkpoint, then resume delivery. You provide the goal and necessary decisions; the AI retrieves facts, prepares parameters, and checks results. Short instructions still lead to explicit validation requirements.
-
-| Capability you can use | How the workflow supports it |
+| Problem | Existing capability and entry point |
 | --- | --- |
-| Less repetitive work | A [single operator entry](总指挥工作流/第二代总指挥的工作模式/01-操作者操作手册.md), with parameters retrieved or prefilled by the AI and necessary manual steps paired with expected results and failure feedback. |
-| Results you can understand and inspect | [Diagnosis along the actual execution path](SHOWCASE.md), separating observations, inferences, and unverified claims. Generated output, automated tests, and professional acceptance are reported separately. |
-| A clear place to resume after changing tasks | A [verified handoff and continuation record](总指挥工作流/第二代总指挥的工作模式/总指挥轻量交接启动配置.md#7-统一接管汇报模板): identity, handoff result, checkpoint, and next steps with permissions. Switching requires a verified single writer. |
-| Rules that can be updated and simplified | [On-demand review and retirement](总指挥工作流/第二代总指挥的工作模式/06-复盘与优化规则.md#按需时效核验与退役), triggered by use, upgrade signals, or relevant maintenance. Updates and retirement require evidence; no recurring scanner is created. |
+| Rechecking the same files | The [rule inspector](.github/scripts/Inspect-RuleRefresh.mjs) checks versions and file hashes and compares captured reports. The [workspace inspector](.github/scripts/Inspect-WorkspaceTracking.mjs) classifies paths in read-only mode by default. Partial inventories are explicitly marked incomplete. |
+| Repeatedly resending rules and explanations | [Rule loading and refresh](总指挥工作流/第二代总指挥的工作模式/10-自动状态索引规范.md#5-自动检索与回退) uses on-demand reading. Reuse requires valid evidence from the current instance; changes trigger relevant rereading, and a new instance loads its own rules. An unchanged report is not proof that AI read the text. |
+| AI stops halfway and waits for “continue” | The [execution and authorization rules](总指挥工作流/第二代总指挥的工作模式/09-自动化授权与风险分级.md) require progress within valid authorization through necessary verification and delivery. Missing permission or input pauses only the affected work. This is a behavioral rule, not host-enforced interception. |
+| Lost progress or repeated actions after switching chats | The [handoff and continuation procedure](总指挥工作流/第二代总指挥的工作模式/04-状态、目标变更与交接规范.md) checks identity, required materials, uncommitted work, and completion readback. A handoff does not transfer expired authorization. |
+| Repeated fixes without locating the first failure | [Scene 2C pipeline diagnosis](SHOWCASE.md#场景-2c按链路逐层排查--scene-2c-step-by-step-pipeline-diagnosis) compares inputs, processing, outputs, and evidence at each step. Long pipelines can be viewed in a local step-through HTML document. |
+| Too many tools and specialist roles | The [External Tool Directory](引用的外部工具/外部工具目录.md) starts with the smallest tool set needed for the goal, followed by selected guidance. Registration does not mean installation or permission to invoke a tool. |
 
-Specific model names, prices, and reasoning levels are not permanent prerequisites. The [model policy](总指挥工作流/第二代总指挥的工作模式/05-模型选择与资源策略.md) keeps the user's selected configuration when it remains suitable and considers changes only when there is a practical benefit. These are reviewable workflow rules, not guarantees of outcomes or consistent compliance across models. Instructions that have not been used or triggered for review may still become outdated.
+These entries can be downloaded with the repository for review and use, subject to each module's prerequisites. Documented rules, passing checks, and adoption in a real project are different states. This overview does not certify deployment, professional acceptance, or equivalent behavior across models. See the [changelog](CHANGELOG.md) for recent changes.
 
 ## What is included
 
@@ -177,4 +163,4 @@ Released under the [MIT License](LICENSE).
 
 This project acknowledges the [LINUX DO](https://linux.do/) community and supports sincere, friendly knowledge sharing and exchange.
 
-<!-- README-SOURCE-SHA256: c59e605e2bda74cad0da6a867db5150a70cd445ecf76fcede6f3496d82744571 -->
+<!-- README-SOURCE-SHA256: 8fddddc1640abc6cf397295c0dfb4e917f5663f148d1b5422b7890121a146c74 -->

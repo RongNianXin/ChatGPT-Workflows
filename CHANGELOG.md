@@ -1,5 +1,12 @@
 # 变更记录
 
+## 2026-11-26：公开首页与重点能力介绍整改
+
+- 中英文 README 整块移除过时更新预告及对应导航，维护提示直接衔接入口表，不新增填充文案；保留简短导语与重点能力表，说明已有规则报告比较、只读工作区分类、有效证据复用、持续执行、交接、链路排查和按需工具入口。
+- SHOWCASE 先展示重点能力，再保留原有已获准截图；区分规则约定、脚本输出与拍摄时刻，不新增图片或把本地未发布修复写成已公开功能。
+- Removed the entire preview section and its navigation link from both README pages, with no filler text. The brief introduction and capability table remain. Updated both README pages and the showcase to describe existing checks, conditional evidence reuse, continuation, handoff, diagnosis, and tool selection. Existing approved screenshots remain unchanged; no fixed efficiency or cross-model claims are added.
+- 本批仅公开介绍文稿；检查和独立审查以实际执行记录为准，未新增运行能力。暂存、Commit、Push及远端实际展示状态分别回读，不由本条代签。
+
 ## 2026-11-09：资源检查范围与未完交接
 
 - 在原责任记录区分资源检查实际完成、部分、未运行和不适用，绑定已核范围、覆盖限制、候选状态及未完指针；无候选不代签未检查或已获删除权，不新增资源台账。
