@@ -336,6 +336,12 @@ checks.push(['0A parameters preserve verified identity and source reuse', scene0
 checks.push(['0A acts only on its direct receiver', scene0A, ['这条指令只针对当前正在与我对话的 AI', '无论你是总指挥、普通任务还是专项任务', '不需要我提供总指挥名字或任务 ID', '名字或 ID 只能用于核对，不能作为身份或写入授权', '不要替其他对话更新，也不要盘点其他对话、向它们广播或转达指令', '只暂停需要确认身份才能执行的动作，仍可完成普通规则刷新', 'RULE_SOURCE_STATUS', 'PROJECT_ADOPTION_RECORD', 'live_rule_epoch', '不要让我在版本之间选择']]);
 checks.push(['0A keeps operator output human-first and bounded', `${scene0A}\n${read('规则刷新接收回执模板.md')}`, ['最终主答复按五项输出', '默认不向操作者展示 manifest 摘要', '逐文件哈希', '维护窗口', '完整技术字段写入既有加载记录', '项目登记无法安全同步时']]);
 checks.push(['0A cannot close before required text is read', `${scene0A}\n${read('10-自动状态索引规范.md')}`, ['硬完成门', '同一回合继续按有界分段读取', '不得以“部分完成”“规则刷新未完成”或“请继续发送”收口', '可举证的终止条件', '尚未读完”不能单独作为阻断原因']]);
+checks.push(['0A finishes authorized rule reading despite absent project control', scene0A, ['项目未启用、总指挥尚未登记或专项握手缺失时，继续读取可核验来源的全部必要正文', '规则加载、项目接入、身份确认和控制面写入分开处理', '不把规则刷新成功写成专项已接入']]);
+checks.push(['0A makes requested first enrollment gaps visible without giving extra authority', scene0A, ['专项任务（首次接入）', '只填“专项任务”仍可刷新', '纯刷新只简报已有可核状态，无需另查登记或握手', '第 2 至 4 项报告未完成的接入步骤、实际缺口和下一步', '启用状态待核、旧登记或首建事务在途时按相应核对或恢复入口处理', '0A 本身不授权创建控制面文件、登记身份或主动握手', '仍有效的规则加载和握手可以复用，无需重发 0A']]);
+checks.push(['0A enrollment receipt routes confirmed absence and unresolved state separately', read('规则刷新接收回执模板.md'), ['纯刷新正常成功给操作者按下面五项回复', '操作者直接在 0A 中明确请求正式接入时', '第 2 至 4 项写仍缺的项目启用、专项范围或身份、首次握手等实际条件和最小下一步', '只在确实没有相关缺口时写“无”', '启用状态不可核验时据实写待核', '存在旧状态或未结事务时走对应的恢复路径']]);
+checks.push(['0B pure refresh does not inherit the 0A enrollment request', read('规则刷新广播包.md'), ['纯刷新和 0B 广播不扩展为接入检查或协作安排', '操作者直接在 0A 中明确要求正式接入时', '规则采用记录为 `SYNC_PENDING` 不改写规则刷新结果，也不产生操作者待办']]);
+checks.push(['first enrollment discovers an external rule root through private navigation', read('10-自动状态索引规范.md'), ['从其“第二代规则根目录”取得本实例的规则根候选', '表示中央状态所在的路径域', '未核验的历史路径不能作为权威来源']]);
+checks.push(['missing declaration with old state goes to recovery', read('10-自动状态索引规范.md'), ['可信旧登记或迁移线索存在时按恢复核对', '明确关闭可报告当前关闭', '不可读不等于缺失']]);
 checks.push(['0A preserves only the active event cursor across compaction', read('规则刷新广播包.md'), ['rule_version', '不得用猜测的', 'version', 'reading_plan', '实际已呈现且未截断的范围', 'next_offset', '先核请求、事件、回合、终态和待交付', '有缺口继续读', '待执行步骤，不是全局阻断', '不能因残留游标倒退到旧0A']]);
 checks.push(['compaction recovery binds the actual event before plans and output', read('02-总指挥核心规则.md'), ['恢复首动作先核实际入站事件', '不能只取最后一条直接用户原文', '仍有效的非终态计划', '待交付的只补原结果', '不能冒充新请求的主答复', '压缩不重置预算', '不以旧成功抹掉未完']]);
 checks.push(['command recovery reuses verified entry and cumulative failures without repeated probing', read('02-总指挥核心规则.md'), ['恢复后需要执行命令时', '既有短状态复用已验证的 shell、工具入口、输出摘要方式', '已失败的方法和累计同类失败次数', '这些记录缺失、失效或环境变化时', '仅对受影响入口做一次最低限度只读确认', '沿用有效记录，不机械逐轮探测，不增加固定全文必读', '错误原件保持可回取，必要测试、看图及权限检查不减少']]);
@@ -360,7 +366,7 @@ if (JSON.stringify([...planCapture.report.implementation_on_demand].sort()) !== 
   throw new Error('Implementation integrity coverage must retain both JavaScript and Python sources');
 }
 checks.push(['0B is commander-only and operator-scope-bound', scene0B, ['只发给已核验的本项目现任总指挥', '可以只指定一个专项', '跨项目只允许本次规则通知', '不是或无法确认时停止转达', '由AI核对唯一对象', '未归档、未注销且仍有效', '每批最多5个', '没有对象时报告空名单并结束', '不先发再补排除', '每批收口后自动继续下一批']]);
-checks.push(['0A requires source locator and task-id discovery evidence', `${scene0A}\n${read('10-自动状态索引规范.md')}`, ['本条指令明确路径 > 当前项目启用声明', 'RULE_SOURCE_LOCATOR', 'SOURCE_NOT_LOCATED', 'STALE_SOURCE_UNCONFIRMED', 'PLATFORM_TASK_ID_STATUS=UNAVAILABLE_AFTER_PROBES', '没有执行探针不得写“平台未暴露”']]);
+checks.push(['0A requires source locator and task-id discovery evidence', `${scene0A}\n${read('10-自动状态索引规范.md')}`, ['本条指令明确路径 > 从当前项目启用声明按规则 10 第 5.0 节定位并核验的权威规则根', 'RULE_SOURCE_LOCATOR', 'SOURCE_NOT_LOCATED', 'STALE_SOURCE_UNCONFIRMED', 'PLATFORM_TASK_ID_STATUS=UNAVAILABLE_AFTER_PROBES', '没有执行探针不得写“平台未暴露”']]);
 checks.push(['dual-root resolution cannot report false missing files', read('规则刷新广播包.md'), ['repository_root_ref', '解析后的根（规则根或仓库根）', '禁止把仓库根条目直接拼到规则根后再报告缺失']]);
 checks.push(['broadcast serializes refreshes and stops on rate limits or empty output', read('规则刷新广播包.md'), ['默认串行发送', '一次只保持一个规则刷新请求', '429', 'Too Many Requests', 'RATE_LIMITED', 'OUTPUT_UNVERIFIED', '停止新增发送和盲目重试']]);
 checks.push(['broadcast resolution handles latest names, exclusions and incomplete coverage', read('规则刷新广播包.md'), ['中文或英文分号分隔', '平台最新任务名', '唯一任务 ID 去重和发送', '标题中的“总指挥”不证明角色', '列表分页未取全', '归档状态未知不得发送', '暂停所有可能命中该排除项的对象', '暂停整份受影响名单', '最终为空就报告空名单', '新出现的任务不自动加入', '更名导致自然语言筛选/排除或项目归属改变时重核']]);
@@ -378,7 +384,7 @@ for (const text of [scene0B, read('规则刷新广播包.md')]) {
 checks.push(['handoff ID lookup is attempted without reading own title', read('01-操作者操作手册.md').split('本窗口首次处理本次接手时')[1]?.split('```')[0] || '', ['实际尝试获准的平台定位', '本轮独有消息回读确认', '不能仅凭 active、排序、同目录或标题认定自身', '未尝试不得声称平台未提供', '不为定位绕过本条禁止读取标题']]);
 checks.push(['ID candidates and fallback do not bypass reading limits', read('10-自动状态索引规范.md'), ['只提供候选，不单独证明自身', '本轮独有操作者消息', '禁止读取自身标题时不得借定位绕过', '近期列表漏项不等于目标不存在', '不能扩为账户级扫描']]);
 checks.push(['identity reference does not confer authority or require manual IDs', read('10-自动状态索引规范.md'), ['接收本条指令的对话', '中央登记的现任总指挥', '原/旧对话', '平台任务ID、逻辑 `writer_id`、总指挥世代和任务标题分别记录', '不能冒充平台ID', '不要求操作者手填技术ID', '不自动产生世代切换、中央写权、旧授权继承或远端权限', '已证明平台不可见时，ID UNKNOWN 不单独撤销已有中央证据确认的身份或切换状态', '普通规则刷新可以独立PASS', '在旧对话发送', '在新对话发送', '在接收对话发送']]);
-checks.push(['handoff and task continuation distinguish receiver from source', manual, ['本次拟建立或恢复的总指挥是接收本条指令的对话', '这里的当前窗口指接收本条指令、拟移交职责的旧对话', '调度权移交给当前接收这条指令的对话', '真实接收身份', '你是准备移交工作的旧任务窗口', '你是接收续接材料的新任务窗口', '原对话与接收对话分别定位']]);
+checks.push(['handoff and task continuation distinguish receiver from source', manual, ['本次指定的对话是收到本条消息的对话', '这里的当前窗口指接收本条指令、拟移交职责的旧对话', '调度权移交给当前接收这条指令的对话', '真实接收身份', '你是准备移交工作的旧任务窗口', '你是接收续接材料的新任务窗口', '原对话与接收对话分别定位']]);
 checks.push(['4K resolves reversible preparation problems without weakening publish gates', `${read('01-操作者操作手册.md')}\n${read('02-总指挥核心规则.md')}\n${read('09-自动化授权与风险分级.md')}`, ['4K简单问题自主处理', '无法在原范围安全修复的验证失败', 'Push前完成候选本地必要验证', 'Push后回读精确新Head的全部Checks和Actions', '失败项默认全部进入本轮处理清单', '不得以取消测试、降低验收', '关闭检查或空提交掩盖失败', '同类修复连续两次无改善', '修复改变纳入内容时', '结果未知不重复副作用', '先完成可审阅候选', '最终远端确认仍适用', '已有有效精确确认不重复索权']]);
 checks.push(['cross-project route separates affiliation from operator authorization', `${read('09-自动化授权与风险分级.md')}\n${fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8')}`, ['跨项目默认路由', '本项目 AI / 其他项目 AI / 归属未知', '当前操作者在接收窗口直接明确要求处理来源业务', '来源归属与通信授权分开核验', '其他项目或归属未知的 AI 来信默认进入 `WORKFLOW_FEEDBACK`']]);
 checks.push(['cross-window feedback reads accessible material before execution gating', `${fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8')}\n${read('09-自动化授权与风险分级.md')}\n${read('06-复盘与优化规则.md')}`, ['完整取得并阅读当前消息提供的可访问材料', '只读范围内检索互联网', '读取、核验和总结不等于接管来源业务', '来源业务未授权', '缺失材料仍需标为 `INPUT_REQUIRED`']]);
@@ -870,6 +876,35 @@ for (const [name, section, needle] of projectScopeRequirements) {
 const scopePrompts = projectScopeSections(projectScopeDocuments);
 checks.push(['project scope removes obsolete per-window opt-in and manual enrollment fields',
   !/本窗口已接入|工作流约束：【|任务身份：【/.test(scopePrompts.sender) ? 'NO_WINDOW_OPT_IN' : '', ['NO_WINDOW_OPT_IN']]);
+const appointmentPrompt = projectScopeDocuments.manual
+  .split('### 场景 1A：')[1]?.split('### 场景 1B：')[0]?.split('```text')[1]?.split('```')[0] ?? '';
+const firstEnrollment = scopePrompts.startup.split('#### 5.0.1 首次任命与单轮登记')[1] ?? '';
+checks.push(
+  ['1A copyable prompt grants local setup and requires same-turn readback', appointmentPrompt, [
+    '本次用途：首次任命', '我授权你按规则 10', '本仓库的本地 Git 排除',
+    '同一轮完成唯一登记和回读', '先完成身份登记与回读', '已有其他现任、旧登记或换机迁移线索'
+  ]],
+  ['ordinary project startup routes only authorized first appointments to initialization', scopePrompts.startup.split('#### 5.0.1')[0], [
+    '只询问接入条件时可以只读盘点', '已收到直接首次任命和最小建档授权时，同轮按 5.0.1 尝试登记',
+    '不可读不等于缺失', '不论声明是否已发布', '依赖中央身份的动作暂停',
+    '先按声明的项目根相对导航定位私有', '核验规则根后读取 00/10/09'
+  ]],
+  ['first appointment protects existing authority and private navigation', firstEnrollment, [
+    '唯一规范项目根', '文件缺失只证明当前核验位置无文件', '已有同一对话的合法登记则复用',
+    '已有其他现任或明确关闭的声明时保留', '.codex-manual-cache/commander/',
+    '总指挥工作流/工作流启用声明.md', '私有索引独占 `CONTROL_IDENTITY`',
+    '无 Git 的项目直接按本地权限核验', '实际被忽略且未跟踪', '本地 `info/exclude`', '若它与其他工作树共用，须核授权'
+  ]],
+  ['first appointment publishes once and requires verification before authority', firstEnrollment, [
+    'first-enrollment.lock', 'first-enrollment.json', '排他创建首建锁', '取得锁后重查前序和目标',
+    '启用声明最后以不覆盖方式发布', '在锁内结算同一事件并回读完成记录',
+    '读者在事务完成前不得使用半套状态', '同一事件重复运行复用已完成登记',
+    '未知锁、第三种字节', '共享同一规范根', '不生成交接封条或迁移凭证'
+  ]],
+  ['initialization checklists defer to the first-appointment entry',
+    scopePrompts.init, ['#scenario-commander-start', '#initial-commander-enrollment', '启用声明按该节最后发布']],
+  ['migration checklist reuses the first-appointment rules', read('项目配置迁移清单.md'), ['#initial-commander-enrollment']]
+);
 console.log('PASS: Project scope checks bind written entry contracts only; host injection and live agent compliance are not tested');
 const commanderRouteDocuments = {
   index: read('10-自动状态索引规范.md'), card: read('03-专项任务卡模板.md'),
