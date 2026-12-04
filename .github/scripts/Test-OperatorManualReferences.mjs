@@ -82,6 +82,28 @@ export function validateOperatorManual(text, catalog, metadata) {
   catch (error) { return { status: 'FAIL', errors: [error.message], references: 0 }; }
 }
 
+export function validatePromptRecipients(text) {
+  const errors = [], lines = text.split(/\r?\n/);
+  let fence = null, previous = '', prompts = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], marker = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (marker && !fence) {
+      if (marker[2].trim() === 'text') {
+        prompts++;
+        const recipient = previous.match(/^发送对象：(.+?)[。]?$/)?.[1]?.trim();
+        if (!recipient || !/(?:窗口|AI)/.test(recipient) ||
+            /^(?:当前|相关|对方)(?:AI|窗口)?[。]?$/.test(recipient)) {
+          errors.push(`prompt at line ${i + 1} requires its own explicit recipient outside the copy block`);
+        }
+      }
+      fence = marker[1];
+    } else if (marker && fence && marker[1][0] === fence[0] &&
+               marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+    if (line.trim()) previous = line.trim();
+  }
+  return { status: errors.length ? 'FAIL' : 'PASS', errors, prompts };
+}
+
 export function synchronizeOperatorManual(originalText, editedText, metadata) {
   // Validate the pre-edit pair first: a new body cannot self-certify an old binding.
   const originalCatalog = scenarioCatalog(originalText);
@@ -419,6 +441,16 @@ function selfTests() {
     ['fenced link cannot cover a missing entry', toc => toc.replace(tocLine, '```text\n' + tocLine + '```\n')]
   ];
   for (const [name, edit] of outlineMutations) check('directory rejects ' + name, () => assert.equal(validateScenarioDocument(mutateToc(edit), outlineCatalog, {manual:true}).status, 'FAIL'));
+  const recipientFixture = '发送对象：当前接收交接的新窗口。\n\n```text\n请先核验。\n```\n';
+  check('each copy block has its own explicit recipient', () => assert.equal(validatePromptRecipients(recipientFixture).status, 'PASS'));
+  check('recipient in a heading cannot replace the per-block label', () => assert.equal(validatePromptRecipients(
+    recipientFixture.replace('发送对象：当前接收交接的新窗口。', '### 发给接收窗口')).status, 'FAIL'));
+  check('recipient inside the copied text does not label the block', () => assert.equal(validatePromptRecipients(
+    '```text\n发送对象：当前接收交接的新窗口。\n请先核验。\n```\n').status, 'FAIL'));
+  check('a second copy block cannot borrow the first recipient', () => assert.equal(validatePromptRecipients(
+    recipientFixture + '\n```text\n另一段。\n```\n').status, 'FAIL'));
+  check('ambiguous recipient is rejected', () => assert.equal(validatePromptRecipients(
+    recipientFixture.replace('当前接收交接的新窗口', '对方AI')).status, 'FAIL'));
   return checks;
 }
 
@@ -434,6 +466,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const result = name === docs[0] ? validateOperatorManual(text, catalog, manualMetadata) : validateScenarioDocument(text, catalog);
     total += result.references; if (result.status !== 'PASS') { failures++; for (const error of result.errors.slice(0, 16)) console.error(`FAIL ${name}: ${error}`); }
   }
+  const recipients = validatePromptRecipients(manual);
+  if (recipients.status !== 'PASS') { failures++; for (const error of recipients.errors) console.error(`FAIL ${error}`); }
   if (failures) process.exitCode = 1;
-  else console.log(`Operator manual references: PASS (${catalog.byAnchor.size} meanings, ${total} current references, ${docs.length} documents, ${testCount} mutation checks)`);
+  else console.log(`Operator manual references: PASS (${catalog.byAnchor.size} meanings, ${total} current references, ${docs.length} documents, ${testCount} mutation checks, ${recipients.prompts} labeled prompts)`);
 }

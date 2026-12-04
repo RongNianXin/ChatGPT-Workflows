@@ -3,13 +3,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readChain, verifyChain, verifyControlIdentity, validateDirectConfirmation, prepareDirectTransition, appendSeal, sealDigest, canonicalJson } from './HandoffSeal.mjs';
+import { readChain, verifyChain, verifyControlIdentity, validateDirectConfirmation, prepareDirectTransition, withdrawTransition, appendSeal, sealDigest, canonicalJson } from './HandoffSeal.mjs';
 import { verifyHandoffCandidate } from './Verify-Handoff-Candidate.mjs';
 import { byteDigest, resolveSource, controlPaths, withControlLock, withControlTransaction, assertControlReady, assertPrivateControlStorage, writeAtomic, writeJournal } from './HandoffControl.mjs';
 import { verifyRuleManifest, verifyWorkspaceBaseline, readGitWorkspaceBaseline, readLiveRemoteBaseline } from './Prepare-Handoff.mjs';
 import { captureTransactionWorkspace, verifyTransactionWorkspace } from './HandoffTransactionWorkspace.mjs';
 import { validateWorkspaceAmendment } from './HandoffWorkspaceAmendment.mjs';
-import { adoptReceiverState, deriveReceiverAdoption, readCommittedReceiverAdoption, preflightReceiverAdoption } from './Receiver-State-Adoption.mjs';
+import { adoptReceiverState, deriveReceiverAdoption, readCommittedReceiverAdoption, preflightReceiverAdoption, receiverAdoptionFailure } from './Receiver-State-Adoption.mjs';
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 function privateControlStorage(previous, options) {
@@ -43,12 +43,7 @@ function attachReceiverAdoption(result, options) {
     return {
       ...result,
       control_handoff: 'COMPLETED',
-      receiver_adoption: {
-        status: 'BLOCKED',
-        retryable: true,
-        error: error.message,
-        next: '保留已完成的中央控制权；修复接收方采用依赖后，用同一事件和配置重试采用，不重复提交控制权'
-      }
+      receiver_adoption: receiverAdoptionFailure(error)
     };
   }
 }
@@ -170,7 +165,12 @@ function renderCurrentV5(bytes, previous, recipient, eventId, automaticAdoption 
 // Versions 1..5 are frozen: historical journals keep their original byte
 // transformation for recovery, rollback and completed readback.
 export function renderCurrent(bytes, previous, recipient, version, eventId) {
-  assert([1, 2, 3, 4, 5, 6, 7, 8, 9].includes(version), 'unsupported CURRENT render version');
+  assert([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(version), 'unsupported CURRENT render version');
+  if (version === 10) {
+    const rendered = renderCurrentV5(bytes, previous, recipient, eventId, true).toString('utf8');
+    return Buffer.from(rendered.replace(/(<!-- CURRENT:BEGIN -->)([\s\S]*?)(<!-- CURRENT:END -->)/, (_, begin, current, end) =>
+      `${begin}${current.replace('接管协议：DIRECT_OPERATOR_V1', '接管协议：STOPPED_MATERIAL_V1').replace('状态：TAKEOVER_COMPLETED', '状态：STOPPED_MATERIAL_COMPLETED')}历史保全：HISTORICAL_WORKSPACE_PRESERVATION_UNVERIFIED；HISTORICAL_SOURCE_PRESERVATION_UNVERIFIED\n来源材料：保留原封条；本次只确认接收方当前观察，不追认漂移前历史字节、队列或成果完整性\n业务恢复：NOT_AUTHORIZED_BY_THIS_TRANSFER；原队列预算保留，产品、Goal、自动化、远端及通信另核授权\n${end}`));
+  }
   if (version === 9) return renderCurrentV5(bytes, previous, recipient, eventId, true);
   if (version === 8) {
     const rendered = renderCurrentV5(bytes, previous, recipient, eventId, true).toString('utf8');
@@ -292,12 +292,12 @@ export function verifyCompletedTakeoverJournal(journal, options, history) {
   assert(canonicalJson(expected) === canonicalJson(completed), 'TAKEOVER_INCOMPLETE: completed seal differs from the frozen journal draft');
   return completed;
 }
-export function recheckDependencies(journal, options, previous) {
+export function recheckDependencies(journal, options, previous, authorityIntent = null) {
   const workflowRoot = options.workflowRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../总指挥工作流/第二代总指挥的工作模式');
   const manifestPath = options.manifestPath || path.join(workflowRoot, '规则刷新manifest.json');
   const manifest = verifyRuleManifest(workflowRoot, manifestPath);
   assert(manifest.rule_version === journal.draft.rule_baseline.rule_version && byteDigest(fs.readFileSync(manifestPath)) === journal.draft.rule_baseline.manifest_sha256, 'RULE_REBASE_PENDING: rules changed during transaction');
-  const errors = journal.workspace_projection ? (verifyTransactionWorkspace(journal, previous, options), []) : verifyWorkspaceBaseline(options.sourceRoot, journal.draft.workspace, journal.draft.sources, { externalControlPlaneRoot: options.externalControlPlaneRoot, ruleBaseline: journal.draft.rule_baseline, workflowRepositoryRoot: path.resolve(workflowRoot, '../..') });
+  const errors = journal.workspace_projection ? (verifyTransactionWorkspace(journal, previous, options, authorityIntent), []) : verifyWorkspaceBaseline(options.sourceRoot, journal.draft.workspace, journal.draft.sources, { externalControlPlaneRoot: options.externalControlPlaneRoot, ruleBaseline: journal.draft.rule_baseline, workflowRepositoryRoot: path.resolve(workflowRoot, '../..') });
   assert(!errors.length, `workspace changed during transaction: ${errors.join('; ')}`);
   if (options.remoteRequired || journal.draft.remote.status === 'PASS') {
     let remote;
@@ -352,6 +352,8 @@ export function takeoverHandoff(options) {
   const history = readChain(options.sealDirectory);
   assert(!history.errors.length, `candidate history invalid: ${history.errors.join('; ')}`);
   const latest = history.records.at(-1); assert(latest, 'candidate material missing');
+  assert(!history.transition_withdrawals.some(item => item.previous_seal_digest === latest.seal_digest),
+    'STOPPED_MATERIAL_RECOVERY_REQUIRED: ordinary withdrawal requires a new restricted receiver event, not an old confirmation or intent');
   privateControlStorage(latest, options);
   if (latest.handoff_phase === 'CURRENT_ATTESTATION' && latest.event_id === `${options.eventId}:receiver-adoption`) {
     assertCompletedReceiverIdentity(history, options);
@@ -416,6 +418,8 @@ export function takeoverHandoff(options) {
 }
 export function recoverTakeover(options) {
   const history = readChain(options.sealDirectory), latest = history.records.at(-1); assert(latest, 'recovery material missing');
+  assert(!history.transition_withdrawals.some(item => item.event_id === `${options.eventId}:withdrawal`),
+    'withdrawn transaction cannot resume dispatch or forward recovery');
   privateControlStorage(latest, options);
   if (latest.handoff_phase === 'CURRENT_ATTESTATION' && latest.event_id === `${options.eventId}:receiver-adoption`) {
     assertCompletedReceiverIdentity(history, options);
@@ -431,11 +435,18 @@ export function recoverTakeover(options) {
 // A failed transaction may be safely withdrawn before its immutable completion
 // seal exists. Withdrawal preserves the stopped state; it never revives dispatch.
 export function rollbackTakeover(options) {
-  const history = readChain(options.sealDirectory), latest = history.records.at(-1);
-  assert(latest && !history.errors.length, 'rollback history invalid or missing');
+  const initial = readChain(options.sealDirectory), latest = initial.records.at(-1);
+  assert(latest && !initial.errors.length, 'rollback history invalid or missing');
   privateControlStorage(latest, options);
   return withControlTransaction(latest, options, paths => {
-    const journal = JSON.parse(fs.readFileSync(paths.journal, 'utf8'));
+    const history = readChain(options.sealDirectory);
+    assert(!history.errors.length, 'rollback history changed or invalid');
+    const withdrawal = history.transition_withdrawals.find(item => item.event_id === `${options.eventId}:withdrawal`);
+    const bytes = fs.existsSync(paths.journal) ? fs.readFileSync(paths.journal)
+      : withdrawal ? Buffer.from(withdrawal.journal, 'base64') : null;
+    assert(bytes, 'rollback journal missing; preserve evidence');
+    if (withdrawal) assert(byteDigest(bytes) === withdrawal.journal_sha256, 'rollback journal changed after immutable withdrawal');
+    const journal = JSON.parse(bytes);
     const previous = checkJournal(journal, options, history);
     assert(history.records.at(-1).seal_digest === previous.seal_digest && !history.records.some(record => record.event_id === journal.event_id), 'rollback forbidden after completion seal or another chain event');
     for (const item of journal.plan) {
@@ -444,15 +455,32 @@ export function rollbackTakeover(options) {
     }
     // New rule/workspace evidence may invalidate forward recovery; it does not
     // authorize altering any bytes beyond this exact, previously recorded plan.
-    journal.status = 'ROLLING_BACK_STOPPED'; writeJournal(paths.journal, journal);
-    for (const item of journal.plan) {
+    if (withdrawal) {
+      assert(journal.plan.every(item => byteDigest(fs.readFileSync(resolveSource(item, options))) === item.before_sha256), 'withdrawal control bytes changed');
+      return { status: 'ROLLED_BACK_STOPPED', dispatch_allowed: false, writes: 0, withdrawal_digest: withdrawal.withdrawal_digest };
+    }
+    let writes = 0;
+    if (journal.status !== 'ROLLED_BACK_STOPPED') {
+      journal.status = 'ROLLING_BACK_STOPPED'; writeJournal(paths.journal, journal); writes++;
+    }
+    for (const [index, item] of journal.plan.entries()) {
       const file = resolveSource(item, options), actual = byteDigest(fs.readFileSync(file));
       assert([item.before_sha256, item.after_sha256].includes(actual), 'control bytes changed before rollback');
-      if (actual === item.after_sha256) writeAtomic(file, Buffer.from(item.before, 'base64'));
+      if (actual === item.after_sha256) { writeAtomic(file, Buffer.from(item.before, 'base64')); writes++; }
+      options.fault?.(`after-rollback-write-${index}`);
     }
     assert(journal.plan.every(item => byteDigest(fs.readFileSync(resolveSource(item, options))) === item.before_sha256), 'rollback readback failed');
-    journal.status = 'ROLLED_BACK_STOPPED'; journal.rolled_back_at = new Date().toISOString(); writeJournal(paths.journal, journal);
-    return { status: 'ROLLED_BACK_STOPPED', dispatch_allowed: false, next: 'Recheck current authority and regenerate affected material; preserve journal and immutable intent.' };
+    if (journal.status !== 'ROLLED_BACK_STOPPED') {
+      journal.status = 'ROLLED_BACK_STOPPED'; journal.rolled_back_at = new Date().toISOString(); writeJournal(paths.journal, journal); writes++;
+    }
+    options.fault?.('after-rollback-journal');
+    const settled = withdrawTransition(options.sealDirectory, journal, options);
+    options.fault?.('after-withdrawal');
+    const readback = readChain(options.sealDirectory);
+    assert(!readback.errors.length && !readback.pending_intents.some(item => item.transition_digest === journal.intent_digest), 'ordinary withdrawal settlement readback failed');
+    return { status: 'ROLLED_BACK_STOPPED', dispatch_allowed: false, writes: writes + 1,
+      withdrawal_digest: settled.record.withdrawal_digest,
+      next: '双方保持停止；原意图与日志已保全结算。取得撤回后的直接确认和完整当前观察后，用新事件执行STOPPED_MATERIAL_TAKEOVER，不恢复旧事件或旧调度。' };
   });
 }
 

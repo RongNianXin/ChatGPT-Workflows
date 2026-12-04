@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { appendSeal, appendCurrentMigrationSeal, authorityRequiredFiles, canonicalJson, inspectHistoricalRestrictedRecovery, HISTORICAL_UNVERIFIED, HISTORICAL_WORKSPACE_RESTRICTION, readChain, verifyChain, sealDigest, prepareTransition, planSealAppend, verifyControlIdentity, prepareAuthorityRecovery, withdrawAuthorityRecovery, authorityWithdrawalTime, controlOnlyContinuityErrors } from './HandoffSeal.mjs';
 import { byteDigest as hash, controlPaths, assertControlReady } from './HandoffControl.mjs';
 import { SCOPED_WORKSPACE_ALGORITHM, validWorkspaceFingerprint } from './HandoffWorkspaceScope.mjs';
-import { readGitWorkspaceBaseline } from './Prepare-Handoff.mjs';
+import { readGitWorkspaceBaseline, verifyHandoffInventory } from './Prepare-Handoff.mjs';
 import { rebaseHandoffDraft } from './Rebase-Handoff-Draft.mjs';
 import { takeoverHandoff, buildControlPlan } from './Takeover-Handoff.mjs';
 import { captureTransactionWorkspace } from './HandoffTransactionWorkspace.mjs';
@@ -135,7 +135,7 @@ const resumeAt = process.argv.indexOf('--from-check');
 const resumeName = resumeAt < 0 ? null : process.argv[resumeAt + 1];
 assert.ok(resumeAt < 0 || resumeName, 'missing --from-check name');
 let resumeReached = resumeAt < 0;
-function check(name, run) { if (!resumeReached) { if (name !== resumeName) return; resumeReached = true; } if (process.argv.includes('--authority-only') && name.startsWith('receiver ')) return; if (process.argv.includes('--readiness') && !name.startsWith('receiver readiness')) return; if (process.argv.includes('--adoption-hardening') && !name.startsWith('receiver adoption hardening')) return; if (process.argv.includes('--adoption-continuity') && !name.startsWith('receiver adoption')) return; if (process.argv.includes('--journal-continuity') && !name.startsWith('new material')) return; if (process.argv.includes('--migration-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--control-only') && !name.startsWith('control-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--inventory') && !name.startsWith('control-only inventory')) return; run(); passed++; console.log(`PASS: ${name}`); }
+function check(name, run) { if (process.argv.includes('--journal-boundaries') && !name.startsWith('protected journal boundary')) return; if (process.argv.includes('--protected-journal') && !name.startsWith('protected journal')) return; if (!resumeReached) { if (name !== resumeName) return; resumeReached = true; } if (process.argv.includes('--authority-only') && name.startsWith('receiver ')) return; if (process.argv.includes('--readiness') && !name.startsWith('receiver readiness')) return; if (process.argv.includes('--adoption-hardening') && !name.startsWith('receiver adoption hardening')) return; if (process.argv.includes('--adoption-continuity') && !name.startsWith('receiver adoption')) return; if (process.argv.includes('--journal-continuity') && !name.startsWith('new material')) return; if (process.argv.includes('--migration-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--control-only') && !name.startsWith('control-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--inventory') && !name.startsWith('control-only inventory')) return; run(); passed++; console.log(`PASS: ${name}`); }
 function completedAdoptionFixture() {
   const f = fixture({ controlOnly: true, adoptionProjections: true });
   const result = recoverCommanderAuthority({ ...f, fault: point => { if (point === 'before-receiver-adoption') throw Error('defer adoption'); } });
@@ -174,6 +174,191 @@ function independentlyLoaded(f, rules) {
     rule_version: rules.rule_version, manifest_sha256: rules.manifest_sha256,
     loaded_at: new Date().toISOString() };
 }
+function protectedJournalFixture() {
+  const f = fixture({ adoptionProjections: true }), journal = controlPaths(f.observation, f).journal;
+  const path_ref = path.relative(f.sourceRoot, journal).replaceAll('\\', '/');
+  const required = [...f.observation.workspace.required_untracked,
+    { path_ref, sha256: hash(fs.readFileSync(journal)), reason: 'preserve canonical prior completion' }];
+  if (!f.observation.sources.progress && !required.some(item => item.path_ref === 'progress.md')) {
+    required.push({ path_ref: 'progress.md', sha256: hash(fs.readFileSync(path.join(f.sourceRoot, 'progress.md'))),
+      reason: 'required receiver progress' });
+  }
+  f.observation.workspace = { ...f.observation.workspace,
+    ...readGitWorkspaceBaseline(f.sourceRoot, required.map(item => item.path_ref)), required_untracked: required };
+  return f;
+}
+check('protected journal permits exact own PREPARED bytes through completion and repeated recovery', () => {
+  const f = protectedJournalFixture();
+  const result = recoverCommanderAuthority(f);
+  assert.equal(result.status, 'COMPLETED');
+  assert.equal(result.receiver_adoption.status, 'COMPLETED', JSON.stringify(result.receiver_adoption));
+  assert.equal(readCompletedAuthority(f).status, 'POST_COMMIT_READBACK_READY');
+  const completed = readChain(f.sealDirectory).records.find(item => item.handoff_phase === 'AUTHORITY_RECOVERY_COMPLETED');
+  assert.ok(!completed.workspace.required_untracked.some(item => item.path_ref.endsWith('.handoff-transaction.json')));
+  const before = fs.readFileSync(controlPaths(f.observation, f).journal);
+  assert.equal(recoverCommanderAuthority(f).status, 'COMPLETED');
+  assert.deepEqual(fs.readFileSync(controlPaths(f.observation, f).journal), before);
+});
+check('protected journal resumes frozen version-2 projection without replacing its immutable intent', () => {
+  const f = protectedJournalFixture();
+  assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+    if (point === 'after-journal') throw Error('synthetic interruption after PREPARED');
+  } }), /synthetic interruption/);
+  const intent = readChain(f.sealDirectory).authority_intents.at(-1);
+  assert.equal(intent.transaction.workspace_projection.version, 2);
+  const intentFile = path.join(f.sealDirectory, `handoff-authority-recovery.${intent.previous_sequence}.${intent.recovery_digest}.json`);
+  const before = fs.readFileSync(intentFile);
+  assert.equal(recoverCommanderAuthority(f).status, 'COMPLETED');
+  assert.deepEqual(fs.readFileSync(intentFile), before);
+  assert.equal(readChain(f.sealDirectory).authority_intents.length, 1);
+});
+check('protected journal rejects extra fields, wrong events and arbitrary bytes before central writes', () => {
+  for (const mutation of [
+    value => ({ ...value, event_id: 'another-event' }),
+    value => ({ ...value, intent_digest: '0'.repeat(64) }),
+    value => ({ ...value, unexpected: 'third bytes' }),
+    () => ({ status: 'PREPARED' })
+  ]) {
+    const f = protectedJournalFixture();
+    assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+      if (point === 'after-journal') throw Error('synthetic interruption');
+    } }), /synthetic interruption/);
+    const journal = controlPaths(f.observation, f).journal;
+    fs.writeFileSync(journal, JSON.stringify(mutation(JSON.parse(fs.readFileSync(journal))), null, 2) + '\n');
+    const refs = ['status_index', 'central_work_items', 'current_view', 'central_entry']
+      .map(name => f.observation.sources[name].path_ref);
+    const controls = refs.map(ref => fs.readFileSync(path.join(f.sourceRoot, ref)));
+    assert.throws(() => recoverCommanderAuthority(f), /journal|binding|workspace changed/);
+    assert.deepEqual(refs.map(ref => fs.readFileSync(path.join(f.sourceRoot, ref))), controls);
+  }
+});
+check('protected journal still rejects unrelated required files and index changes', () => {
+  for (const mutation of [
+    f => fs.appendFileSync(path.join(f.sourceRoot, 'result.txt'), 'unexpected'),
+    f => { fs.appendFileSync(path.join(f.sourceRoot, 'product.txt'), 'unexpected'); f.git(['add', '--', 'product.txt']); }
+  ]) {
+    const f = protectedJournalFixture();
+    assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+      if (point === 'after-journal') throw Error('synthetic interruption');
+    } }), /synthetic interruption/);
+    mutation(f);
+    const before = fs.readFileSync(controlPaths(f.observation, f).index);
+    assert.throws(() => recoverCommanderAuthority(f), /workspace changed/);
+    assert.deepEqual(fs.readFileSync(controlPaths(f.observation, f).index), before);
+  }
+});
+check('protected journal recovers after partial central writes and after completion seal without a new generation', () => {
+  for (const checkpoint of ['after-write-0', 'after-seal']) {
+    const f = protectedJournalFixture();
+    assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+      if (point === checkpoint) throw Error('synthetic interruption');
+    } }), /synthetic interruption/);
+    const frozen = readChain(f.sealDirectory).authority_intents.at(-1);
+    assert.equal(recoverCommanderAuthority(f).receiver_adoption.status, 'COMPLETED');
+    assert.equal(readCompletedAuthority(f).status, 'POST_COMMIT_READBACK_READY');
+    const history = readChain(f.sealDirectory);
+    assert.equal(history.records.filter(item => item.handoff_phase === 'AUTHORITY_RECOVERY_COMPLETED').length, 1);
+    assert.equal(history.authority_intents.at(-1).recovery_digest, frozen.recovery_digest);
+    assert.equal(history.records.at(-1).generation, 4);
+  }
+});
+check('protected journal separates verified frozen transaction rules from current receiver adoption', () => {
+  const f = protectedJournalFixture();
+  assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+    if (point === 'after-journal') throw Error('synthetic interruption');
+  } }), /synthetic interruption/);
+  const frozen = readChain(f.sealDirectory).authority_intents.at(-1);
+  const rules = isolatedRules(f), upgraded = { ...f, ...rules };
+  const before = fs.readFileSync(controlPaths(f.observation, f).index);
+  assert.throws(() => recoverCommanderAuthority(upgraded), /RULE_REBASE_PENDING/);
+  assert.deepEqual(fs.readFileSync(controlPaths(f.observation, f).index), before);
+  upgraded.transactionWorkflowRoot = f.workflowRoot;
+  const committed = recoverCommanderAuthority(upgraded);
+  assert.equal(committed.status, 'COMPLETED');
+  assert.equal(committed.receiver_adoption.status, 'BLOCKED');
+  assert.match(committed.receiver_adoption.error, /independent.*rule|rule.*loading/i);
+  f.completed = readChain(f.sealDirectory).records.at(-1);
+  assert.deepEqual(f.completed.rule_baseline, frozen.transaction.observation.rule_baseline);
+  const adoption = deriveReceiverAdoption(upgraded, f.completed);
+  adoption.rule_loading = independentlyLoaded(f, rules);
+  assert.equal(recoverCommanderAuthority({ ...upgraded, adoption }).receiver_adoption.status, 'COMPLETED');
+  assert.equal(readCompletedAuthority({ ...upgraded, adoption }).status, 'POST_COMMIT_READBACK_READY');
+  const history = readChain(f.sealDirectory);
+  assert.equal(history.authority_intents.at(-1).recovery_digest, frozen.recovery_digest);
+  assert.equal(history.records.at(-1).rule_baseline.manifest_sha256, rules.manifest_sha256);
+});
+check('protected journal rejects fresh-event frozen rules and damaged frozen rule files before central writes', () => {
+  const fresh = protectedJournalFixture();
+  assert.throws(() => recoverCommanderAuthority({ ...fresh, transactionWorkflowRoot: fresh.workflowRoot }), /existing immutable authority event/);
+  assert.equal(readChain(fresh.sealDirectory).authority_intents.length, 0);
+  for (const damage of ['missing', 'changed']) {
+    const f = protectedJournalFixture(), rules = isolatedRules(f);
+    assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+      if (point === 'after-journal') throw Error('synthetic interruption');
+    } }), /synthetic interruption/);
+    const target = path.join(rules.workflowRoot, '04-状态、目标变更与交接规范.md');
+    if (damage === 'missing') fs.unlinkSync(target);
+    else fs.appendFileSync(target, '\ninvalid frozen delta\n');
+    const before = fs.readFileSync(controlPaths(f.observation, f).index);
+    assert.throws(() => recoverCommanderAuthority({ ...f, transactionWorkflowRoot: rules.workflowRoot }), /manifest|fingerprint|ENOENT|digest|SHA/i);
+    assert.deepEqual(fs.readFileSync(controlPaths(f.observation, f).index), before);
+  }
+});
+check('protected journal boundary supports scoped recovery while rejecting unrelated file and index drift', () => {
+  for (const mutation of [null, 'required-file', 'index']) {
+    const f = protectedJournalFixture();
+    fs.mkdirSync(path.join(f.sourceRoot, 'inflight'));
+    fs.writeFileSync(path.join(f.sourceRoot, 'inflight/activity.txt'), 'independent work\n');
+    const scope = { excluded_roots: [{ path_ref: 'inflight', owner: 'synthetic-worker',
+      reason: 'independent activity', ownership_source_ref: f.observation.sources.task_contract.path_ref }] };
+    f.observation.workspace = { ...f.observation.workspace,
+      ...readGitWorkspaceBaseline(f.sourceRoot, f.observation.workspace.required_untracked.map(item => item.path_ref), scope) };
+    assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+      if (point === 'after-journal') throw Error('synthetic scoped interruption');
+    } }), /synthetic scoped interruption/);
+    const intent = readChain(f.sealDirectory).authority_intents.at(-1);
+    assert.equal(intent.transaction.workspace_projection.before.scoped, true);
+    const frozen = canonicalJson(intent);
+    const before = fs.readFileSync(controlPaths(f.observation, f).index);
+    if (mutation === 'required-file') fs.appendFileSync(path.join(f.sourceRoot, 'result.txt'), 'unexpected');
+    if (mutation === 'index') {
+      fs.appendFileSync(path.join(f.sourceRoot, 'product.txt'), 'unexpected');
+      f.git(['add', '--', 'product.txt']);
+    }
+    if (mutation) {
+      assert.throws(() => recoverCommanderAuthority(f), /workspace changed/);
+      assert.deepEqual(fs.readFileSync(controlPaths(f.observation, f).index), before);
+    } else {
+      assert.equal(recoverCommanderAuthority(f).receiver_adoption.status, 'COMPLETED');
+      assert.equal(readCompletedAuthority(f).status, 'POST_COMMIT_READBACK_READY');
+    }
+    assert.equal(canonicalJson(readChain(f.sealDirectory).authority_intents.at(-1)), frozen);
+  }
+});
+check('protected journal boundary resolves frozen rule roots relative to a relocated CLI configuration', () => {
+  const f = protectedJournalFixture(), rules = isolatedRules(f);
+  fs.copyFileSync(f.manifestPath, rules.manifestPath);
+  assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+    if (point === 'after-journal') throw Error('synthetic CLI interruption');
+  } }), /synthetic CLI interruption/);
+  const frozen = canonicalJson(readChain(f.sealDirectory).authority_intents.at(-1));
+  const configDirectory = path.join(path.dirname(f.sourceRoot), 'config/deep');
+  fs.mkdirSync(configDirectory, { recursive: true });
+  const config = { ...f, transactionWorkflowRoot: rules.workflowRoot };
+  for (const name of ['sourceRoot', 'sealDirectory', 'workflowRoot', 'manifestPath', 'transactionWorkflowRoot',
+    'receiverStateRoot']) config[name] = path.relative(configDirectory, config[name]);
+  // Receiver state is not a CLI-relative option; keep that existing API absolute.
+  config.receiverStateRoot = f.receiverStateRoot;
+  const configPath = path.join(configDirectory, 'receiver.json');
+  fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
+  const result = synthetic.runSync(process.execPath,
+    [path.join(root, '.github/scripts/Recover-CommanderAuthority.mjs'), 'recover', configPath],
+    { cwd: path.dirname(f.sourceRoot), encoding: 'utf8', timeoutMs: 60000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).receiver_adoption.status, 'COMPLETED');
+  assert.equal(readCompletedAuthority(f).status, 'POST_COMMIT_READBACK_READY');
+  assert.equal(canonicalJson(readChain(f.sealDirectory).authority_intents.at(-1)), frozen);
+});
 check('receiver readiness checks control-only before authority intent or journal writes', () => {
   for (const projectionMode of ['missing-progress', 'json']) {
     const f = fixture({ controlOnly: true, projectionMode });
@@ -355,7 +540,7 @@ check('receiver adoption resumes hard exits before and after a new-rule attestat
     fs.writeFileSync(configPath, JSON.stringify({ ...upgraded, crashPoint: point }));
     const child = synthetic.runSync(process.execPath,
       [path.join(root, '.github/scripts/Test-Receiver-State-Adoption.mjs'), '--crash-child', configPath],
-      { encoding: 'utf8', timeout: 60000 });
+      { encoding: 'utf8', timeoutMs: 60000 });
     assert.equal(child.status, 81, child.stderr);
     for (const lock of [controlPaths(f.completed, f).lock,
       path.join(f.sourceRoot, adoption.directory, '.receiver-state-adoption.lock')]) {
@@ -580,6 +765,63 @@ check('new material retains old-chain withdrawal authorization and reserved even
   assert.equal(readChain(options.sealDirectory).authority_intents.length, 0);
 });
 const authorityDigest = value => crypto.createHash('sha256').update(canonicalJson(Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'recovery_digest')))).digest('hex');
+check('control-only inventory permits a fresh takeover after verified stopped withdrawal without restoring ACTIVE', () => {
+  const f = fixture({ controlOnly: true, historicalInventory: true, adoptionProjections: true });
+  assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+    if (point === 'after-journal') throw Error('synthetic stopped attempt');
+  } }), /synthetic stopped attempt/);
+  assert.equal(rollbackCommanderAuthority(f).status, 'ROLLED_BACK_STOPPED');
+  const history = readChain(f.sealDirectory), journalPath = controlPaths(f.previous, f).journal;
+  const journalBytes = fs.readFileSync(journalPath);
+  const immutable = fs.readdirSync(f.sealDirectory).map(name => [name, hash(fs.readFileSync(path.join(f.sealDirectory, name)))]);
+  const stamp = new Date(Math.max(Date.now(), Date.parse(history.authority_withdrawals[0].withdrawn_at) + 1)).toISOString();
+  const fresh = { ...f, eventId: 'synthetic-control-only-fresh-after-withdrawal', preparedAt: stamp,
+    confirmation: { ...f.confirmation, evidence_ref: 'synthetic-fresh-operator-after-withdrawal', confirmed_at: stamp },
+    observation: { ...f.observation, fact_cutoff: stamp, sealed_at: stamp } };
+  assert.throws(() => verifyHandoffInventory(f.previous, f), /TAKEOVER_INCOMPLETE/);
+  const unchanged = () => {
+    assert.deepEqual(fs.readFileSync(journalPath), journalBytes);
+    assert.deepEqual(fs.readdirSync(f.sealDirectory).map(name => [name, hash(fs.readFileSync(path.join(f.sealDirectory, name)))]), immutable);
+  };
+  const plan = planAuthorityRecovery(fresh);
+  assert.equal(plan.transaction.prior_journal, journalBytes.toString('base64'));
+  unchanged();
+  assert.throws(() => planAuthorityRecovery({ ...fresh, confirmation: f.confirmation }), /new current operator authorization|new current operator confirmation/);
+  assert.throws(() => planAuthorityRecovery({ ...fresh, observation: f.observation }), /fresh observation/);
+  assert.throws(() => planAuthorityRecovery({ ...fresh, eventId: f.eventId }), /previous event cannot be replayed|event already exists/);
+  unchanged();
+  for (const patch of [{ status: 'PREPARED' }, { intent_digest: '0'.repeat(64) }]) {
+    try {
+      fs.writeFileSync(journalPath, JSON.stringify({ ...JSON.parse(journalBytes), ...patch }));
+      assert.throws(() => planAuthorityRecovery(fresh), /not settled|withdrawn recovery requires/);
+    } finally { fs.writeFileSync(journalPath, journalBytes); }
+    unchanged();
+  }
+  const resultPath = path.join(f.sourceRoot, 'result.txt'), resultBytes = fs.readFileSync(resultPath);
+  try {
+    fs.appendFileSync(resultPath, 'unapproved drift\n');
+    assert.throws(() => planAuthorityRecovery(fresh), /required current bytes mismatch/);
+  } finally { fs.writeFileSync(resultPath, resultBytes); }
+  unchanged();
+  const result = recoverCommanderAuthority(fresh);
+  assert.equal(result.status, 'COMPLETED');
+  assert.equal(result.receiver_adoption.status, 'COMPLETED');
+  assert.equal(result.generation, f.previous.generation + 1);
+  assert.equal(result.business_resume_allowed, false);
+  assert.equal(readChain(f.sealDirectory).authority_withdrawals.length, 1);
+  assert.deepEqual(readChain(f.sealDirectory).errors, []);
+  const after = readChain(f.sealDirectory);
+  assert.equal(after.records.at(-1).event_id, `${fresh.eventId}:receiver-adoption`);
+  const adoption = deriveReceiverAdoption(fresh, after.records.at(-2));
+  const loading = JSON.parse(fs.readFileSync(path.join(f.sourceRoot, adoption.loading_record.path_ref)));
+  assert.equal(loading.status, 'ADOPTED');
+  assert.equal(loading.writer_id, fresh.recipient.writerId);
+  assert.equal(loading.platform_task_id, fresh.recipient.platformTaskId);
+  assert.equal(loading.manifest_sha256, fresh.observation.rule_baseline.manifest_sha256);
+  const readback = readCompletedAuthority(fresh);
+  assert.equal(readback.status, 'POST_COMMIT_READBACK_READY');
+  assert.equal(readback.writes, 0);
+});
 check('control-only continuity rejects matching scoped observations before authority recovery', () => {
   const observation = {
     handoff_phase: 'MATERIAL_PREPARED', objective: 'SYNTHETIC', prohibitions: [], invalidation_conditions: [],
@@ -903,7 +1145,7 @@ check('control-only CLI inspect is read-only and commit keeps its limited result
   const f = fixture({ controlOnly: true }), config = path.join(path.dirname(f.sourceRoot), 'receiver.json');
   fs.writeFileSync(config, JSON.stringify(Object.fromEntries(Object.entries(f).filter(([key]) => !['git', 'historyBytes', 'previous'].includes(key)))));
   const files = fs.readdirSync(f.sealDirectory);
-  const cli = mode => synthetic.runSync(process.execPath, [path.join(root, '.github/scripts/Recover-CommanderAuthority.mjs'), mode, config], { encoding: 'utf8' });
+  const cli = mode => synthetic.runSync(process.execPath, [path.join(root, '.github/scripts/Recover-CommanderAuthority.mjs'), mode, config], { encoding: 'utf8', timeoutMs: mode === 'commit' ? 60000 : 15000 });
   const inspect = cli('inspect'); assert.equal(inspect.status, 0, inspect.stderr); assert.deepEqual(fs.readdirSync(f.sealDirectory), files);
   assert.equal(JSON.parse(inspect.stdout).protocol, 'CONTROL_ONLY_V1'); assert.equal(JSON.parse(inspect.stdout).business_resume_allowed, false); assert.equal(JSON.parse(inspect.stdout).writes, 0);
   const commit = cli('commit'); assert.equal(commit.status, 0, commit.stderr);

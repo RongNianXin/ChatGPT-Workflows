@@ -5,12 +5,20 @@ import { spawnSync } from 'node:child_process';
 import { byteDigest as hash } from './HandoffControl.mjs';
 import { readGitWorkspaceBaseline } from './Prepare-Handoff.mjs';
 import { FULL_WORKSPACE_ALGORITHM, LEGACY_WORKSPACE_ALGORITHM, validWorkspaceFingerprint } from './HandoffWorkspaceScope.mjs';
+import { inspectTracking } from './Inspect-WorkspaceTracking.mjs';
 
 const assert = (ok, message) => { if (!ok) throw new Error(`WORKSPACE_AMENDMENT: ${message}`); };
 const digest = value => hash(Buffer.from(JSON.stringify(value)));
 const manifestRef = '总指挥工作流/第二代总指挥的工作模式/规则刷新manifest.json';
 function git(root, args) {
-  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const admission = inspectTracking({ projectRoot: root });
+  assert(admission.result === 'PASS' && admission.complete, `Git admission blocked: ${admission.error?.code ?? admission.result}`);
+  assert(admission.observation_scope.unobserved_gitlinks.length === 0, 'Git admission blocked: INCOMPLETE_GIT_SCOPE');
+  const command = args[0] === 'diff' ? ['diff', '--no-ext-diff', '--no-textconv', ...args.slice(1)] : args;
+  const r = spawnSync('git', ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+    '-c', 'core.untrackedCache=false', '-c', 'status.submoduleSummary=false', '-C', root, ...command],
+  { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 30000, shell: false, windowsHide: true,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' } });
   assert(r.status === 0, `cannot read Git ${args[0]}`); return r.stdout;
 }
 function safe(root, ref) {

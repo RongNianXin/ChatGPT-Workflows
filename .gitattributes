@@ -1,5 +1,7 @@
 # Rule manifest hashes depend on stable checkout bytes.
 # Preserve exact delivery bytes, including immutable historical receipts.
+# The Windows archive launcher's checked-in EXE embeds this resource with CRLF.
+故障排查与解决经验/01-对话找不到或归档出错/TRB-001-归档时提示文件找不到/Repair-CodexThreadArchive.ps1 text eol=crlf
 实用小工具/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 /LICENSE text eol=lf
 /.github/scripts/Test-Find-CodexThread.mjs text eol=lf
@@ -9,6 +11,7 @@
 总指挥工作流/第二代总指挥的工作模式/规则刷新manifest.json text eol=lf
 总指挥工作流/第二代总指挥的工作模式/docs/EXECUTION_AND_INDEPENDENT_REVIEW.md text eol=lf
 总指挥工作流/第二代总指挥的工作模式/docs/DOCUMENT_REVIEW_STANDARD.md text eol=lf
+总指挥工作流/第二代总指挥的工作模式/docs/RESEARCH_SOURCES.md text eol=lf
 总指挥工作流/第二代总指挥的工作模式/docs/AUTOMATED_TESTING_LESSONS.md text eol=lf
 总指挥工作流/第二代总指挥的工作模式/docs/CROSS_SOFTWARE_COLLABORATION.md text eol=lf
 .github/scripts/HandoffSeal.mjs text eol=lf

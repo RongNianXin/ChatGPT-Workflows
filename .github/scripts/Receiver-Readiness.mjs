@@ -12,7 +12,10 @@ const inside = (root, file) => {
   return ref !== '..' && !ref.startsWith(`..${path.sep}`) && !path.isAbsolute(ref);
 };
 
-export const planSourceName = seal => seal.sources?.task_plan ? 'task_plan' : 'task_contract';
+export const planSourceName = seal => {
+  if (seal.sources?.receiver_task_plan) return 'receiver_task_plan';
+  return seal.sources?.task_plan ? 'task_plan' : 'task_contract';
+};
 
 export function isCentralEntryAlias(target, name, seal) {
   const entry = seal.sources?.central_entry, projection = seal.sources?.[target.source_name];

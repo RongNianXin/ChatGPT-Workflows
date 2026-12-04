@@ -6,16 +6,12 @@ A local Windows desk for read-only snapshots of existing Codex sessions.
 
 [Full usage and limitations](README.en.md)
 
-Distribution version: 0.2.0-dev.10 / r1
+Distribution version: 0.2.0-dev.10 / r2
 
 ## Download
 
-[Download this tool ZIP](https://github.com/RongNianXin/ChatGPT-Workflows/releases/download/tool-codex-session-desk-v0.2.0-dev.10-r1/codex-session-desk-0.2.0-dev.10-r1.zip)
- · [SHA256SUMS.txt](https://github.com/RongNianXin/ChatGPT-Workflows/releases/download/tool-codex-session-desk-v0.2.0-dev.10-r1/SHA256SUMS.txt)
- · [Release notes](https://github.com/RongNianXin/ChatGPT-Workflows/releases/tag/tool-codex-session-desk-v0.2.0-dev.10-r1)
-
-Development preview.
-ZIP SHA-256: `a5200fa9355b3a0bcca4c58d5f7a01543b76aa79945875bee40389e32065a3bf`
+This version of the standalone package has not been published; no ZIP download is available here yet.
+You can read the usage guide now. Any older download listed there is a separate release.
 
 Once a download is available, extract the entire ZIP to a permanent folder and read START-HERE.en.md.
 No repository clone or other tool is required. Keep the package layout intact; GitHub's Source code archive is the whole repository.
@@ -28,7 +24,7 @@ No repository clone or other tool is required. Keep the package layout intact; G
 ## Start
 
 1. Run 实用小工具/Codex会话交接评估/Start-SessionDesk.cmd; read the adjacent README first.
-2. This is distribution revision r1 of the current sources, distinct from older preview ZIPs with the same app version. Follow the desk shutdown instructions.
+2. This is distribution revision r2 of the current sources, distinct from older preview ZIPs with the same app version. Follow the desk shutdown instructions.
 
 ## Updates and help
 
@@ -42,4 +38,4 @@ For failures, report the tool and package version, OS, runtime/browser and redac
 
 Run from a source checkout to create a local package; this does not publish it. Ordinary users do not need this command.
 
-<!-- README-SOURCE-SHA256: 8d1d1f57471a6df4c26d2eb27be6103668b40afa06645ba14ea8c64e6a7bfb32 -->
+<!-- README-SOURCE-SHA256: 4f3a41863e1b1ac92d55e2a2219965a1255b0b496a82399ac8102925673d056e -->

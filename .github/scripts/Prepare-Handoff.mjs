@@ -5,12 +5,14 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { SCOPED_WORKSPACE_ALGORITHM, FULL_WORKSPACE_ALGORITHM, LEGACY_WORKSPACE_ALGORITHM, readWorkspaceFile, readScopedWorkspaceBaseline, validateScopedWorkspaceSources } from './HandoffWorkspaceScope.mjs';
 import { fileURLToPath } from 'node:url';
-import { appendSeal, inspectHistoricalRestrictedRecovery, planSealAppend, validateControlPlaneRegistry, validateSealDraftForAppend, verifyChain, verifyControlIdentity, HISTORICAL_UNVERIFIED, HISTORICAL_WORKSPACE_RESTRICTION, HISTORICAL_SOURCE_RESTRICTION, normalizeCurrentMigrationDraft } from './HandoffSeal.mjs';
+import { appendSeal, inspectHistoricalRestrictedRecovery, planSealAppend, validateControlPlaneRegistry, validateSealDraftForAppend, verifyChain, verifyControlIdentity, observeControlIdentity, HISTORICAL_UNVERIFIED, HISTORICAL_WORKSPACE_RESTRICTION, HISTORICAL_SOURCE_RESTRICTION, normalizeCurrentMigrationDraft } from './HandoffSeal.mjs';
 import { assertPrivateControlStorage } from './HandoffControl.mjs';
 import { readAuthenticatedGitHubRef, verifiedGitHubHead } from './Query-HandoffAuthenticatedRef.mjs';
 import { verifyReceiverReadiness } from './Receiver-Readiness.mjs';
+import { inspectTracking } from './Inspect-WorkspaceTracking.mjs';
 
 export const REQUIRED_RULES = [
+  '.github/scripts/Inspect-WorkspaceTracking.mjs',
   '.github/scripts/HandoffControl.mjs',
   '.github/scripts/HandoffTransactionWorkspace.mjs',
   '.github/scripts/Takeover-Handoff.mjs',
@@ -55,6 +57,7 @@ const RULE_CRITICAL_PATHS = new Set(['.github/scripts/Query-HandoffAuthenticated
 RULE_CRITICAL_PATHS.add('.github/scripts/HandoffTransactionWorkspace.mjs');
 RULE_CRITICAL_PATHS.add('.github/scripts/Recover-CommanderAuthority.mjs');
 RULE_CRITICAL_PATHS.add('.github/scripts/Receiver-State-Adoption.mjs');
+RULE_CRITICAL_PATHS.add('.github/scripts/Inspect-WorkspaceTracking.mjs');
 const RULE_CRITICAL_NAMES = new Set([...RULE_CRITICAL_PATHS].map(value => path.posix.basename(value)));
 function ruleEpoch(value) {
   if (typeof value !== 'string') return null;
@@ -188,15 +191,26 @@ export function verifyRuleManifest(ruleRoot, manifestPath) {
 
 function collectFullWorkspaceBaseline(sourceRoot, requiredRefs, algorithm) {
   sourceRoot = fs.realpathSync(sourceRoot);
-  const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
-  const run = args => spawnSync('git', ['-C', sourceRoot, ...args], { encoding: 'utf8', env, windowsHide: true, timeout: 30000 });
+  const admit = () => {
+    const result = inspectTracking({ projectRoot: sourceRoot });
+    if (result.result !== 'PASS' || !result.complete) throw new Error(`workspace Git admission blocked: ${result.error?.code ?? result.result}`);
+    if (result.observation_scope.unobserved_gitlinks.length) throw new Error('workspace Git admission blocked: INCOMPLETE_GIT_SCOPE');
+  };
+  admit();
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' };
+  const run = (args, encoding = 'utf8') => {
+    if (['status', 'diff'].includes(args[0])) admit();
+    return spawnSync('git', ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+      '-c', 'core.untrackedCache=false', '-c', 'status.submoduleSummary=false', '-C', sourceRoot,
+      ...args], { encoding, env, shell: false, windowsHide: true, timeout: 30000, maxBuffer: 64 * 1024 * 1024 });
+  };
   const head = run(['rev-parse', 'HEAD']);
   if (head.status !== 0) throw new Error('cannot read live Git HEAD');
   const branch = run(['symbolic-ref', '--short', '-q', 'HEAD']);
   const tree = run(['rev-parse', 'HEAD^{tree}']);
   const status = run(['status', '--porcelain=v1', '-z']);
-  const bytes = args => spawnSync('git', ['-C', sourceRoot, ...args], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, env, windowsHide: true, timeout: 30000 });
-  const diff = bytes(['diff', '--binary', 'HEAD', '--']);
+  const bytes = args => run(args, 'buffer');
+  const diff = bytes(['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--']);
   const untracked = bytes(['ls-files', '-z', '--others', '--exclude-standard']);
   const index = algorithm === FULL_WORKSPACE_ALGORITHM ? bytes(['ls-files', '--stage', '-z']) : null;
   if ([head, tree, status, diff, untracked, ...(index ? [index] : [])].some(result => result.status !== 0)
@@ -218,6 +232,7 @@ function collectFullWorkspaceBaseline(sourceRoot, requiredRefs, algorithm) {
     return { path_ref: ref, sha256: sha256(readWorkspaceFile(sourceRoot, ref)) };
   });
   const untrackedDigest = sha256(Buffer.from(JSON.stringify(untrackedFiles), 'utf8'));
+  admit();
   return { head: head.stdout.trim(), branch: branch.stdout.trim() || 'HEAD', tree: tree.stdout.trim(), staged_count: staged, tracked_modified_count: trackedModified, untracked_count: untrackedCount, worktree_fingerprint: { algorithm, tracked_diff_sha256: sha256(diff.stdout), untracked_digest: untrackedDigest, ...(index ? { index_sha256: sha256(index.stdout) } : {}) } };
 }
 
@@ -516,7 +531,17 @@ function atomicWriteExclusive(finalPath, bytes) {
 
 // Hashes bind bytes, not their meaning. Check explicitly declared source facts
 // against the prepared candidate, never against a later completed identity.
-export function verifyHandoffInventory(draft, { sourceRoot, externalControlPlaneRoot } = {}) {
+export function verifyHandoffInventory(draft, options = {}) {
+  return checkHandoffInventory(draft, options, verifyControlIdentity);
+}
+
+// Stopped recovery can inspect identity evidence without granting live authority.
+export function observeHandoffInventory(draft, options = {}) {
+  return { ...checkHandoffInventory(draft, options, observeControlIdentity),
+    identity_check: 'OBSERVATION_ONLY', control_readiness: 'NOT_GRANTED' };
+}
+
+function checkHandoffInventory(draft, { sourceRoot, externalControlPlaneRoot } = {}, identityCheck) {
   const source = draft.sources?.handoff_inventory;
   if (!source) return { status: 'NOT_DECLARED', checked_fields: [], business_freshness: 'REQUIRES_SOURCE_READBACK' };
   const bytes = fs.readFileSync(resolveSource(source, sourceRoot, externalControlPlaneRoot, 'handoff_inventory'));
@@ -530,7 +555,7 @@ export function verifyHandoffInventory(draft, { sourceRoot, externalControlPlane
   };
   for (const field of ['generation', 'commander_generation']) if (Object.hasOwn(record, field)) match(field, record[field], draft.generation);
   if (Object.hasOwn(record, 'writer_id')) match('writer_id', record.writer_id, draft.writer_id);
-  const controlIdentity = verifyControlIdentity(draft, { sourceRoot, externalControlPlaneRoot });
+  const controlIdentity = identityCheck(draft, { sourceRoot, externalControlPlaneRoot });
   if (controlIdentity.status !== 'PASS') throw new Error(`HANDOFF_INVENTORY_MISMATCH: canonical source identity unavailable: ${controlIdentity.errors.join('; ')}`);
   for (const field of ['platform_task_id', 'window_task_id']) if (Object.hasOwn(record, field)) match(field, record[field], controlIdentity.identity.platform_task_id);
   if (Object.hasOwn(record, 'rule_baseline')) {

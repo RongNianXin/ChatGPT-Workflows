@@ -3,14 +3,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { byteDigest as hash, resolveSource } from './HandoffControl.mjs';
+import { byteDigest as hash, resolveSource, controlPaths } from './HandoffControl.mjs';
+import { canonicalJson } from './HandoffSeal.mjs';
 import { FULL_WORKSPACE_ALGORITHM, collectScopedWorkspaceBaseline } from './HandoffWorkspaceScope.mjs';
 import { validateWorkspaceAmendment } from './HandoffWorkspaceAmendment.mjs';
+import { inspectTracking } from './Inspect-WorkspaceTracking.mjs';
 
 const assert = (condition, message) => { if (!condition) throw new Error(`workspace changed during transaction: ${message}`); };
 const digest = value => hash(Buffer.from(JSON.stringify(value)));
 function run(root, args) {
-  const result = spawnSync('git', ['-C', root, ...args], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const admission = inspectTracking({ projectRoot: root });
+  assert(admission.result === 'PASS' && admission.complete, `Git admission blocked: ${admission.error?.code ?? admission.result}`);
+  assert(admission.observation_scope.unobserved_gitlinks.length === 0, 'Git admission blocked: INCOMPLETE_GIT_SCOPE');
+  const command = args[0] === 'diff' ? ['diff', '--no-ext-diff', '--no-textconv', ...args.slice(1)] : args;
+  const result = spawnSync('git', ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+    '-c', 'core.untrackedCache=false', '-c', 'status.submoduleSummary=false', '-C', root, ...command],
+  { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 30000, shell: false, windowsHide: true,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' } });
   assert(result.status === 0, `cannot read Git ${args[0]}`);
   return result.stdout;
 }
@@ -69,6 +78,43 @@ function protectedEvidence(evidence) {
     worktree: evidence.worktree.filter(item => !refs.has(item.path_ref)), untracked: evidence.strictUntracked.filter(item => !refs.has(item.path_ref)) };
   return { controlModes: evidence.controlModes, index: evidence.index, statuses: status, diff: strip(Buffer.from(evidence.diff, 'base64'), evidence.controlDiffs), untracked: evidence.untracked.filter(item => !refs.has(item.path_ref)) };
 }
+function projectAuthorityJournal(live, before, journal, previous, options, intent) {
+  const tx = intent.transaction, unsigned = { ...intent }; delete unsigned.recovery_digest;
+  assert(intent.record_type === 'handoff-authority-recovery-intent' &&
+    hash(Buffer.from(canonicalJson(unsigned))) === intent.recovery_digest &&
+    intent.event_id === options.eventId &&
+    canonicalJson(tx.workspace_projection) === canonicalJson(journal.workspace_projection) &&
+    canonicalJson(tx.plan) === canonicalJson(journal.plan) &&
+    canonicalJson(tx.observation) === canonicalJson(previous), 'authority journal projection binding changed');
+  const intentRef = path.relative(fs.realpathSync(options.sourceRoot),
+    path.join(fs.realpathSync(options.sealDirectory), `handoff-authority-recovery.${intent.previous_sequence}.${intent.recovery_digest}.json`)).replaceAll('\\', '/');
+  assert(canonicalJson(JSON.parse(fs.readFileSync(resolveSource({ path_ref: intentRef }, options)))) === canonicalJson(intent),
+    'authority journal projection requires the original immutable intent');
+  const file = controlPaths(previous, options).journal, stat = fs.lstatSync(file);
+  assert(stat.isFile() && !stat.isSymbolicLink(), 'authority journal must remain an ordinary file');
+  const expected = { protocol_version: 2, record_type: 'handoff-authority-recovery-transaction',
+    status: 'PREPARED', event_id: intent.event_id, intent_digest: intent.recovery_digest,
+    intent_source: { root_ref: 'source_root', path_ref: intentRef } };
+  assert(fs.readFileSync(file).equals(Buffer.from(`${JSON.stringify(expected, null, 2)}\n`)),
+    'authority journal differs from exact own PREPARED bytes');
+  const ref = path.relative(fs.realpathSync(options.sourceRoot), fs.realpathSync(file)).replaceAll('\\', '/');
+  // Only this event's exact journal transition is projected; the immutable
+  // before proof and every unrelated file/index entry remain unchanged.
+  // Scoped evidence protects required files in both arrays.
+  const projected = { ...live };
+  for (const field of live.scoped ? ['strictUntracked', 'worktree'] : ['untracked']) {
+    const old = before[field].filter(item => item.path_ref === ref);
+    if (!old.length) continue;
+    assert(old.length === 1 && typeof tx.prior_journal === 'string' &&
+      old[0].sha256 === hash(Buffer.from(tx.prior_journal, 'base64')),
+      'authority prior journal is not the protected original bytes');
+    const current = live[field].filter(item => item.path_ref === ref);
+    assert(current.length === 1 && current[0].sha256 === hash(fs.readFileSync(file)),
+      'authority journal evidence path changed');
+    projected[field] = live[field].map(item => item.path_ref === ref ? { ...item, sha256: old[0].sha256 } : item);
+  }
+  return projected;
+}
 function validateBefore(evidence, previous, plan, options) {
   assert(JSON.stringify(evidence.refs) === JSON.stringify(refsFor(plan, options)), 'write scope changed');
   const fp = previous.workspace.worktree_fingerprint;
@@ -86,7 +132,7 @@ export function captureTransactionWorkspace(previous, plan, options) {
   validateBefore(evidence, effective, plan, options);
   return options.workspaceAmendment ? { version: 3, amendment: structuredClone(options.workspaceAmendment), before: evidence } : { version: 2, before: evidence };
 }
-export function verifyTransactionWorkspace(journal, previous, options) {
+export function verifyTransactionWorkspace(journal, previous, options, authorityIntent = null) {
   const proof = journal.workspace_projection;
   assert([2, 3].includes(proof?.version), 'unknown projection version');
   const effective = proof.version === 3 ? validateWorkspaceAmendment(previous, { ...options, workspaceAmendment: proof.amendment }, false) : previous;
@@ -103,6 +149,7 @@ export function verifyTransactionWorkspace(journal, previous, options) {
   }
   const branch = spawnSync('git', ['-C', options.sourceRoot, 'symbolic-ref', '--short', '-q', 'HEAD'], { encoding: 'utf8' });
   assert([0, 1].includes(branch.status) && (branch.stdout.trim() || 'HEAD') === previous.workspace.branch, 'branch changed');
-  const live = observe(effective.workspace, journal.plan, options);
+  let live = observe(effective.workspace, journal.plan, options);
+  if (authorityIntent) live = projectAuthorityJournal(live, proof.before, journal, previous, options, authorityIntent);
   assert(JSON.stringify(protectedEvidence(live)) === JSON.stringify(protectedEvidence(proof.before)), 'unrelated worktree or index changed');
 }

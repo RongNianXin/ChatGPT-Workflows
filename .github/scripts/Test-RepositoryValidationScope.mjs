@@ -142,15 +142,41 @@ for(const name of leafNames) write('.github/scripts/'+name,
   `import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');fs.appendFileSync(path.join(root,'branch.log'),${JSON.stringify(name+'\n')});`+
   (name==='Inspect-RuleRefresh.mjs'?'console.log(JSON.stringify({result:"PASS"}));':''));
 const functionNames=['Test-RepositoryPathPortability','Test-MarkdownFiles','Test-BilingualReadmes','Test-PowerShellFiles','Test-CommanderRuleVersion'];
-const stubFunctions=functionNames.map(name=>'function '+name+' { Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "'+name+'" }').join('\n');
+const preflightName='Test-FullRepositoryPreflight';
+const stubFunctions=functionNames.map(name=>'function '+name+' { Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "'+name+'" }').join('\n')+
+  '\nfunction '+preflightName+' { Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "'+preflightName+
+  '"; if ($env:REPOSITORY_SYNTHETIC_PREFLIGHT_FAIL) { throw "Synthetic preflight failure" } }';
 write('.github/scripts/Test-Repository.ps1',entry.replace('$validationSelection = @{ profile',stubFunctions+'\n$validationSelection = @{ profile'));
 write('runtime.mjs','old\n');write(manualPath,oldManual);
 git(['add','--','runtime.mjs',manualPath,'.github/scripts']);git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','branch harness']);write(manualPath,newManual);
-const executeBranch=()=>spawnSync('pwsh',['-NoProfile','-File',path.join(fixture,'.github/scripts/Test-Repository.ps1'),'-Mode','Auto'],{encoding:'utf8',windowsHide:true,timeout:30000});
+const executeBranch=(options=[],env=process.env,mode='Auto')=>spawnSync('pwsh',['-NoProfile','-File',path.join(fixture,'.github/scripts/Test-Repository.ps1'),'-Mode',mode,...options],{env,encoding:'utf8',windowsHide:true,timeout:30000});
 check('actual navigation branch invokes all mandatory leaves and no long suites (stub harness)',()=>{
   const result=executeBranch();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/PASS \(navigation scope only/);
   const called=fs.readFileSync(path.join(fixture,'branch.log'),'utf8').split(/\r?\n/).filter(Boolean);
   assert.deepEqual(called,[...functionNames,...leafNames]);
+});
+check('preflight-only runs full prerequisites without starting the validation suites (stub harness)',()=>{
+  const log=path.join(fixture,'branch.log');
+  fs.rmSync(log);
+  const result=executeBranch(['-PreflightOnly']);
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/Repository prerequisites: PASS \(preflight only/);
+  assert.doesNotMatch(result.stdout,/Repository quality checks: PASS/);
+  assert.equal(fs.readFileSync(log,'utf8').trim(),preflightName);
+});
+check('an unsuccessful full preflight exits before running the validation suites (stub harness)',()=>{
+  const log=path.join(fixture,'branch.log');
+  fs.rmSync(log);
+  const result=executeBranch([],{...process.env,REPOSITORY_SYNTHETIC_PREFLIGHT_FAIL:'1'},'Full');
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/Synthetic preflight failure/);
+  assert.doesNotMatch(result.stdout,/PASS/);
+  assert.equal(fs.readFileSync(log,'utf8').trim(),preflightName);
+});
+check('PlanOnly with optional browser coverage does not load browser dependencies',()=>{
+  const result=executeBranch(['-PlanOnly','-IncludeBrowserTests']);
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).profile,'Full');
 });
 const mutator="import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');const p=path.join(root,"+JSON.stringify(manualPath)+");fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('Gen1','Gen2'));";
 write('.github/scripts/Test-OperatorManualExternalEntries.mjs',mutator);

@@ -10,9 +10,9 @@
       "kind": "package",
       "directory": "实用小工具/Codex会话交接评估",
       "version": "0.2.0-dev.10",
-      "packageRevision": 1,
-      "asset": "codex-session-desk-0.2.0-dev.10-r1.zip",
-      "tag": "tool-codex-session-desk-v0.2.0-dev.10-r1",
+      "packageRevision": 2,
+      "asset": "codex-session-desk-0.2.0-dev.10-r2.zip",
+      "tag": "tool-codex-session-desk-v0.2.0-dev.10-r2",
       "requirements": [
         "Windows、已有PowerShell及Codex本地会话文件；其他系统未验收。",
         "启动后运行仅本机服务并打开浏览器；数据保存在本包windows-local/.local下。"
@@ -21,20 +21,9 @@
         "Windows, existing PowerShell and local Codex session files; other systems are not validated.",
         "Starting the desk runs a local-only service and opens a browser; state stays under windows-local/.local in this package."
       ],
-      "published": {
-        "id": "codex-session-desk",
-        "version": "0.2.0-dev.10",
-        "packageRevision": 1,
-        "tag": "tool-codex-session-desk-v0.2.0-dev.10-r1",
-        "asset": "codex-session-desk-0.2.0-dev.10-r1.zip",
-        "sha256": "a5200fa9355b3a0bcca4c58d5f7a01543b76aa79945875bee40389e32065a3bf",
-        "sourceFingerprint": "c8f9450edfd2cd8a67c00d10cdafd38881751578f6c4a9900c33a4970dd2f8f9",
-        "sourceCommit": "e193ff13e947179f2fc8e2494beb1ae3dff9f8c4",
-        "prerelease": true
-      },
+      "published": null,
       "downloadPage": "https://github.com/RongNianXin/ChatGPT-Workflows/blob/main/%E5%AE%9E%E7%94%A8%E5%B0%8F%E5%B7%A5%E5%85%B7/Codex%E4%BC%9A%E8%AF%9D%E4%BA%A4%E6%8E%A5%E8%AF%84%E4%BC%B0/DOWNLOAD.md",
-      "downloadPageEn": "https://github.com/RongNianXin/ChatGPT-Workflows/blob/main/%E5%AE%9E%E7%94%A8%E5%B0%8F%E5%B7%A5%E5%85%B7/Codex%E4%BC%9A%E8%AF%9D%E4%BA%A4%E6%8E%A5%E8%AF%84%E4%BC%B0/DOWNLOAD.en.md",
-      "download": "https://github.com/RongNianXin/ChatGPT-Workflows/releases/download/tool-codex-session-desk-v0.2.0-dev.10-r1/codex-session-desk-0.2.0-dev.10-r1.zip"
+      "downloadPageEn": "https://github.com/RongNianXin/ChatGPT-Workflows/blob/main/%E5%AE%9E%E7%94%A8%E5%B0%8F%E5%B7%A5%E5%85%B7/Codex%E4%BC%9A%E8%AF%9D%E4%BA%A4%E6%8E%A5%E8%AF%84%E4%BC%B0/DOWNLOAD.en.md"
     },
     {
       "id": "codex-task-guard",
@@ -80,9 +69,9 @@
       "kind": "package",
       "directory": "实用小工具/Codex任务定位",
       "version": "0.1.0",
-      "packageRevision": 1,
-      "asset": "codex-task-locator-0.1.0-r1.zip",
-      "tag": "tool-codex-task-locator-v0.1.0-r1",
+      "packageRevision": 2,
+      "asset": "codex-task-locator-0.1.0-r2.zip",
+      "tag": "tool-codex-task-locator-v0.1.0-r2",
       "requirements": [
         "Node.js、Python 3及已获准访问的本地Codex元数据库。",
         "查询只返回检查点候选，不能代替平台核验。"
@@ -91,20 +80,9 @@
         "Node.js, Python 3 and an authorized local Codex metadata database.",
         "Lookup returns checkpoint candidates only; host verification is still required."
       ],
-      "published": {
-        "id": "codex-task-locator",
-        "version": "0.1.0",
-        "packageRevision": 1,
-        "tag": "tool-codex-task-locator-v0.1.0-r1",
-        "asset": "codex-task-locator-0.1.0-r1.zip",
-        "sha256": "e485e5d0dc5d5c2e98e158563d16b4aff936143feab2cb15f9f67b6b6eda249f",
-        "sourceFingerprint": "aa72114d33700af94d964db704e2a9f9261a54af7b745362a3a1aa3886b1678d",
-        "sourceCommit": "e193ff13e947179f2fc8e2494beb1ae3dff9f8c4",
-        "prerelease": true
-      },
+      "published": null,
       "downloadPage": "https://github.com/RongNianXin/ChatGPT-Workflows/blob/main/%E5%AE%9E%E7%94%A8%E5%B0%8F%E5%B7%A5%E5%85%B7/Codex%E4%BB%BB%E5%8A%A1%E5%AE%9A%E4%BD%8D/DOWNLOAD.md",
-      "downloadPageEn": "https://github.com/RongNianXin/ChatGPT-Workflows/blob/main/%E5%AE%9E%E7%94%A8%E5%B0%8F%E5%B7%A5%E5%85%B7/Codex%E4%BB%BB%E5%8A%A1%E5%AE%9A%E4%BD%8D/DOWNLOAD.en.md",
-      "download": "https://github.com/RongNianXin/ChatGPT-Workflows/releases/download/tool-codex-task-locator-v0.1.0-r1/codex-task-locator-0.1.0-r1.zip"
+      "downloadPageEn": "https://github.com/RongNianXin/ChatGPT-Workflows/blob/main/%E5%AE%9E%E7%94%A8%E5%B0%8F%E5%B7%A5%E5%85%B7/Codex%E4%BB%BB%E5%8A%A1%E5%AE%9A%E4%BD%8D/DOWNLOAD.en.md"
     },
     {
       "id": "git-state-compass",

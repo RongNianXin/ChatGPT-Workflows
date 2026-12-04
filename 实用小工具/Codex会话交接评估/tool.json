@@ -7,7 +7,7 @@
   "summaryEn": "A local Windows desk for read-only snapshots of existing Codex sessions.",
   "kind": "package",
   "version": "0.2.0-dev.10",
-  "packageRevision": 1,
+  "packageRevision": 2,
   "files": [
     "实用小工具/Codex会话交接评估/Start-SessionDesk.cmd",
     "实用小工具/Codex会话交接评估/check-codex-session.ps1",
@@ -37,10 +37,10 @@
   ],
   "instructions": [
     "双击 实用小工具/Codex会话交接评估/Start-SessionDesk.cmd；首次使用先读同目录README。",
-    "本包是当前源码的独立分发修订r1，不等于历史同名预览ZIP；关闭按工作台说明操作。"
+    "本包是当前源码的独立分发修订r2，不等于历史同名预览ZIP；关闭按工作台说明操作。"
   ],
   "instructionsEn": [
     "Run 实用小工具/Codex会话交接评估/Start-SessionDesk.cmd; read the adjacent README first.",
-    "This is distribution revision r1 of the current sources, distinct from older preview ZIPs with the same app version. Follow the desk shutdown instructions."
+    "This is distribution revision r2 of the current sources, distinct from older preview ZIPs with the same app version. Follow the desk shutdown instructions."
   ]
 }

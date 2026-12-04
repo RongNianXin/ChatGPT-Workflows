@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-<!-- README-SOURCE-SHA256: dfdddc3877243dbc0c68a6f317a4ebebc62a68235a2da5b8e7bfc6ea46070635 -->
+<!-- README-SOURCE-SHA256: ec395961a0a664cb26b615481059bbb27cba0b6f64ae74885920c3f19031e9cf -->
 
 Version: `0.2.0-dev.10`. **Real local session queries are enabled.** Enter a task ID, save it, and query to view the original analyzer's statistics and report. Source sessions are read-only. No data is uploaded and no dependencies are installed.
 
@@ -37,7 +37,7 @@ Arrow moves retain selection and bring the moved task into view, without automat
 
 ## Name and project synchronization
 
-Conversation names come from the last valid matching entry in the local `session_index.jsonl`. Projects come from explicit task-to-local-project assignments and project names in `.codex-global-state.json`. The default source is `.codex` in the user profile; a configured `CODEX_HOME` takes precedence. Project names are never guessed from folders, log content or manual labels.
+Conversation names come from the last valid matching entry in the local `session_index.jsonl`. For project membership, the desk reads the explicit assignments in `.codex-global-state.sqlite`. Older installations without this database use `.codex-global-state.json`. If the database becomes unreadable, existing labels are marked as stale. The default source is `.codex` in the user profile. A configured `CODEX_HOME` takes precedence.
 
 While visible, the page checks metadata—descriptive information such as names and projects—about every three seconds. Renaming does not rerun log analysis. After Codex saves a rename to disk, the list, result heading, output name field and open report's name field update together. Project-name case changes also update. Old names inside historical log content remain historical text; there is no global replacement. The original report on disk remains the query-time snapshot; page name/project fields use the latest available metadata, while statistics retain their original query time.
 
