@@ -86,7 +86,15 @@ function fixture(external = false, overrides = {}, englishDeclarations = false, 
   return { sourceRoot, externalControlPlaneRoot, sealDirectory, workflowRoot, manifestPath: localManifest ? path.join(sourceRoot, localManifestRef) : manifestPath, recipient, confirmation, eventId: 'synthetic-takeover', material, git };
 }
 let passed = 0;
-function check(name, fn) { if (process.argv.includes('--repair-only') && !/repair/i.test(name)) return; fn(); passed++; console.log(`PASS: ${name}`); }
+const resumeAt = process.argv.indexOf('--from-check');
+const resumeName = resumeAt < 0 ? null : process.argv[resumeAt + 1];
+assert.ok(resumeAt < 0 || resumeName, 'missing --from-check name');
+let resumeReached = resumeAt < 0;
+function check(name, fn) {
+  if (!resumeReached) { if (name !== resumeName) return; resumeReached = true; }
+  if (process.argv.includes('--repair-only') && !/repair/i.test(name)) return;
+  fn(); passed++; console.log(`PASS: ${name}`);
+}
 
 check('repair preserves frozen version5 bytes and version6 through version9 golden bytes', () => {
   const previous = { generation: 1, writer_id: 'SYNTHETIC-OLD', event_id: 'synthetic-material',
@@ -727,5 +735,6 @@ async function compete() {
   assert.equal(readChain(second).records.length, 1);
   passed++; console.log('PASS: a deliberately late receiver is rejected without changing the completed winner');
 }
+assert.ok(resumeReached, 'unknown --from-check name');
 if (!process.argv.includes('--repair-only')) await compete();
 console.log(`Direct handoff journey: ${passed} PASS. Synthetic fixtures retained under ignored cache.`);

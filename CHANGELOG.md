@@ -1,5 +1,41 @@
 # 变更记录
 
+## 2026-12-04 说清作用对象并更正受影响的资料
+
+- 在 02 的用户可见输出契约中明确容易改变操作的表述范围，自纠时回看原话，沿已有记录核对依赖结论，并回读获准修订的条目。
+
+## 2026-12-04 总指挥交接时核对已知并行进展
+
+- 冻结交接候选前，用已有项目回执或成果摘要反查中央记录的遗漏。已结成果保留原状态，只补仍影响后续决定的结论。
+
+## 2026-12-03 跨项目发现个人工作约定
+
+- 增加各角色共读的可选本地入口，并为其正文设置 Git 忽略规则。共享工作约定与项目私库、协作画像分别处理。
+
+## 2026-12-03 资料检索与优先来源
+
+- 在各角色共读的总览接入[检索方法和公开来源清单](总指挥工作流/第二代总指挥的工作模式/docs/RESEARCH_SOURCES.md)。按题选择优先来源、换词补搜和回到原文，分别维护用户常用和专家推荐的入口。
+
+## 2026-12-03 入门讲解与按需举例
+
+- 在 02 的用户可见输出契约中补充日常例子的使用条件，保留直接解释和依据事实作判断的做法。入门讲解和知识笔记先回答读者的问题，关键条件随结论说明。读者反馈没看懂时，针对难点换一种说法。
+
+## 2026-12-02 交接和跨窗口转述的关键信息
+
+- 发出前从原始依据反查遗漏的条件、纠正和未结事项。接收方在已有答复里说明实际可做的事，必要细节按版本和位置回读。
+- 场景 1E/1F 自足提示、跨任务通知和场景 5A 均沿这一方法。外部候选、研究依据和验证边界见[调研记录](总指挥工作流/第二代总指挥的工作模式/docs/HANDOFF_CONTEXT_RESEARCH.md)。
+
+## 2026-12-02：普通与专项交接的关键结论适用边界
+
+- 在 04 第 6.0.1 节补齐关键结论的适用边界和证据要求。接手时定点核对相关材料，工作项范围、业务决策和验证层级分别以各自证据判定。
+- 沿用 1E/1F 现有入口。交接保留已证实的局部结论，缺证仅暂停受影响的动作。范围清楚的单对象交付沿用原字段。
+- 反例覆盖正确的窄对照遗漏更广边界、证据层级被拔高、局部缺证和单对象交付。继续用真实交接观察执行效果。
+
+## 2026-12-01：完整验收预检与阶段计时
+
+- 将任务定位、归档启动器和 SessionDesk 启动用例移到完整验收开头。支持单独运行预检和指定已有 Python，保留导航分流和完整检查。
+- 固定归档工具这一内嵌资源的 Windows 检出换行。记录耗时较长的交接阶段，帮助定位等待和重试成本。
+
 ## 2026-12-01：场景 0A 区分规则刷新和专项接入
 
 - 首次接入回执前台说明已完成的规则读取、项目和专项尚缺的条件及下一步。纯刷新及广播保留原收口范围，规则采用登记待同步不产生操作者待办。
@@ -10,6 +46,85 @@
 - 首次任命的复制框同时明确最小本地建档授权，结束条件改为唯一登记和回读。常规首次启用可选定项目私有默认目录，无 Git、无远端也可完成。
 - 规则 10 明确项目根、旧登记探测、本地 Git 排除、排他发布和同事件恢复，保护已有现任、历史材料和未结事务。项目配置清单沿同一入口。
 
+## 2026-11-30：故障接任兼容历史计划与加载记录共用文件
+
+- 原计划兼作封存的加载记录时，接收方使用已忽略、未跟踪且摘要匹配的独立计划副本。故障接任把该副本纳入工作区保护，接收采用只更新副本。
+- 原计划、历史加载记录和前序封条保留原字节。覆盖正常接任、缺失保护绑定、摘要变化、别名冲突和同一事件重复调用。
+
+## 2026-11-25：精确暂存的有限安全准入
+
+- 已登记但完整范围证明不适用的clean/process，可沿原安全未跟踪路径入口暂存；实际适用、歧义、未知或范围不完整仍在写前拒绝，不按LFS等名称豁免。
+- 逐段拒绝文件及父目录链接，资格核验后复检完整准入；暂存命令仅在该进程禁用传统目录钩子，配置式hook登记写前拒绝，避免post-index-change副作用，不改真实Git配置。
+- Exact staging reuses complete worktree/cached admission, rejects linked paths, rechecks before writing, and disables hooks for that Git process. Existing fingerprints and tracked-path restrictions remain.
+- 本地实现及隔离验证状态见责任记录；真实项目暂存、Commit和远端仍须精确确认，不把合成通过写成换机恢复或公开发布完成。
+
+## 2026-11-25：Magpie Windows 换机自助说明
+
+- 换机手册归入 `引用的外部工具/Magpie/Windows换机配置与排障手册.md`，精简为可单独阅读的 Markdown；涵盖安装、重新登录、API、模型组、逐层验收和最小排障，不依赖 TXT 或其他文件才能读到必要步骤。
+- 明确保留本机设置、技能资源与新设备实测缺口；默认备份可能含密钥，“不含Key”不代表整包可上传，恢复与自动同步的副作用单独说明。
+- Added a standalone Markdown migration guide under `引用的外部工具/Magpie/Windows换机配置与排障手册.md`, with setup, sign-in, API and group settings, staged checks, and initial troubleshooting. Private settings and credentials are excluded.
+- 当前仅本地文稿与静态核验；未安装、暂存、Commit、Push或开启同步，新设备完整恢复尚未验证。
+
+## 2026-11-24：同步准备中的检查与公开边界修正
+
+- 修正恢复测试第18项的监督参数名，使原意定60秒实际生效；第62项仅提交模拟明确60秒，只读检查仍为15秒。原失败记录保留，两项完整断言分别通过；不修改生产权限或套件总期限。
+- Recovery tests now pass the intended child timeout option and give only the control-only commit simulation an explicit 60-second limit. Read-only inspection keeps its 15-second limit; original failures and all assertions remain.
+- 将仓库契约检查中已退役的1I标题和提示标签更新为现行接收方诊断、有限材料补正入口，保留不另建总指挥、不代填机器字段和不冒报交接完成的检查。
+- 为TRB-017另制最小公开摘要，原始调查保持原字节并由精确忽略规则保护；双语故障索引同步公开入口及未解决状态。TRB-018公开入口指向既有脱敏记录，私有证据与工具继续排除。
+- Updated stale scene 1I contract labels and prepared a separate sanitized recovery-loop summary. The full local investigation remains excluded; bilingual entries retain evidence limits and do not claim a durable fix.
+- 本批为本地同步候选准备；必要验证和独立审查状态以责任记录为准。尚未暂存、Commit或Push；私有材料异地备份和新设备恢复未执行，不称全部同步或迁移完成。
+
+## 2026-11-12：只读Git采集的条件安全准入
+
+- 保留暂存时的过滤器登记拒绝；只读检查对完整实际范围查询工作树及索引属性，仅在登记不适用、其他helper边界闭合且可信稳定前提成立时允许比较。适用、未知或范围不全继续受阻。
+- Read-only Git collection now checks effective worktree and cached filter/diff attributes over its full operational scope. Applicable or unknown filters and diff drivers, plus global external diff commands, remain blocked; staging policy and existing fingerprint definitions are unchanged.
+- 原full/scoped/legacy及事务/补正采集复用现有检查器，不新增公共接口或指纹算法。隔离marker、原算法对照及既有回归的实际结果以责任记录为准；不承诺OS隔离、未来零故障或来源交接已经恢复。
+
+## 2026-11-12：路径清单严格解码与原字符保留
+
+- 工作区检查从原始Buffer严格验证UTF8后再解析，保留合法文件名中的U+FFFD、BOM及其他字符；不再把字符本身当作编码损坏。已解码字符串不能代替原始字节证据。
+- Workspace inspection now validates raw UTF8 bytes before decoding, preserves literal replacement characters and BOMs in valid filenames, and rejects malformed bytes or lossy string adapters.
+- 对应测试补充真实文件名和内存字节反例，保留部分盘点语义、原有结构与保护检查。编码阶段的过滤器方案仅为设计；后续实施见本页条件安全准入条目，真实完整交接另验。
+
+## 2026-11-12：同机制缺陷的覆盖范围
+
+- 在既有诊断标准的回归收口阶段明确同机制字段、容器、入口与配置分支的实际覆盖，关联历史修复，并保留排除依据、未验证项和未修反例；仍有失败时只报告已修子范围。
+- Reuse the existing diagnosis closeout and testing entry. Record the verified scope, related historical fixes, exclusions, and unresolved counterexamples without claiming that an entire defect class is eliminated.
+- 本批仅本地规则与现有契约检查的最小增量，验证及双实例实物复核沿既有责任记录保存；不修改来源产品、全局规则或远端，不恢复自动化，也不声称所有项目已采用。
+
+## 2026-11-11：交接恢复出口与采用重建
+
+- 为普通撤回增加不可变结算凭证及新鲜确认防重放；停旧后普通材料变化使用独立有限接管分支，保留控制来源、历史限制和旧协议校验。
+- 接收采用按完成事件登记唯一活动尝试；规则变化后受控回退、保全和退役旧尝试，再续同一转权事件，不重复增代。同步07交接顺序、09接入分类、10与阶段矩阵，以及采用完成后的汇报条件。
+- Added immutable ordinary-withdrawal settlement, a restricted stopped-material takeover route, and serialized receiver-adoption rebuilds. Updated handoff ordering, enrollment classification, schema phase references, and completion reporting while preserving historical evidence and permission boundaries.
+- 本批本地修复、14套相关检查（其中9套按精确差额复用）、独立产物复核及同代中央回读已完成，结果以本地责任记录为准；未运行仓库整体Full。未暂存、Commit、Push、联络来源窗口或恢复业务与自动化。
+
+## 2026-11-11：停止状态下的历史库存观察
+
+- 修复合法撤回后新接管预检误要求旧方恢复ACTIVE的问题；仅控制权入口核验结算日志后，以身份观察检查历史库存。普通库存核验仍要求ACTIVE，观察结果不授予调度权。
+- Control-only recovery now checks historical inventory through evidence-only identity observation after validating the predecessor transaction. Ordinary inventory verification still requires ACTIVE; observation grants no dispatch authority.
+- 本地实现与新增回归已生成；验证、独立审查及指定接收窗口实际采用结果以本地责任记录为准。未Commit或Push，不恢复业务、自动化或远端权限。
+
+## 2026-11-11：交接日志核验与明确收件人的故障入口
+
+- 修复authority交接将自身PREPARED日志误判为工作区漂移的问题；按原不可变意图精确投影日志变化，原字节继续保全，完成日志由规范引用和身份回读校验，其他文件与索引保护不变。
+- 冻结旧事件可分别核验完整旧规则根并结算原契约，再独立采用现行规则；不改写旧确认、意图或规则摘要。场景1I改为先发接收窗口诊断，再依实际阶段、权限和故障责任处理；相关提示词逐复制单元明确发送对象。
+- Authority recovery now verifies its exact journal transition without accepting unrelated workspace changes. Frozen transaction rules and current receiver adoption are checked separately; each manual prompt names its recipient, and scene 1I starts with the receiving window.
+- 本批为本地修复：7套相关检查通过，其中2套按保留前缀和最终后缀验收；独立代码复核通过。来源项目实际交接未执行，未Commit、Push或跨窗口发送；未运行仓库整体Full，不证明其他窗口已采用。
+
+## 2026-11-10：公开故障跟进与内容交付排查
+
+- 在既有通信故障记录补充单回合空输出恢复、压缩后目标错选及有条件保留机制的适配边界；不把社区报告或上游补丁合并当作桌面修复。
+- 在既有外部访问链记录分开整理附件登记/落盘/可读性和下载链接/实际内容交付；加入有社区依据的ZIP备选及验证限制，同步双语索引。
+- Updated existing troubleshooting notes with bounded empty-turn recovery, compaction evidence limits, attachment readability, and HTTP 415 download triage. Community workarounds remain distinct from verified product fixes.
+- 本批仅本地脱敏文档与静态验收；未测试真实宿主压缩、上传或下载通道，未修改客户端、部署自动化或执行远端写入。
+
+## 2026-11-10：按需委派与实例复用
+
+- 将是否委派与复用/新建分开判断：能由当前实例和已有工具完成并验证时直接处理；连续修订按有效上下文、职责权限及独立性复用，无关且旧上下文无益时才优先新建。复杂度和专业角色选择均不自动创建实例。
+- 原工作项保存分工理由、成果、停止条件及累计预算；替换先核原委派状态，保留必要独立审查、精简交接、权限与恢复边界，不以新实例清零重试。
+- Separate delegation need from instance selection. Reuse suitable agents for continuous work, prefer fresh context for unrelated work only when delegation is warranted, and preserve independent review and bounded closeout.
+- 本批为本地规则和定点契约调整；相关检查及独立复核见本地责任记录。静态通过不证明其他窗口已加载、宿主强制执行或实际节省Token。
 ## 2026-11-26：公开首页与重点能力介绍整改
 
 - 中英文 README 整块移除过时更新预告及对应导航，维护提示直接衔接入口表，不新增填充文案；保留简短导语与重点能力表，说明已有规则报告比较、只读工作区分类、有效证据复用、持续执行、交接、链路排查和按需工具入口。

@@ -132,6 +132,7 @@ function createRuntime(artifacts, timeoutMs) {
       try {
         fs.appendFileSync(kind === 'stdout' ? stdoutFile : stderrFile, buffer);
         if (kind === 'stdout') stdoutChunks.push(buffer); else stderrChunks.push(buffer);
+        if (options.liveOutput) process[kind].write(buffer);
       } catch (error) { void fail(error); }
     };
     child.stdout.on('data', chunk => collect('stdout', chunk));
@@ -170,9 +171,7 @@ export async function enterSyntheticSuite(suiteUrl, { timeoutMs = 120000 } = {})
   const artifacts = makeArtifacts(file), runtime = createRuntime(artifacts, timeoutMs);
   const config = Buffer.from(JSON.stringify({ file, artifacts, timeoutMs })).toString('base64url');
   const result = await runtime.runNode([self, '--synthetic-worker', config, ...process.argv.slice(2)],
-    { cwd: process.cwd(), timeoutMs, ipc: true });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
+    { cwd: process.cwd(), timeoutMs, ipc: true, liveOutput: true });
   if (result.error) console.error(result.error + '; evidence: ' + result.evidence);
   process.exit(result.error ? 1 : (result.status ?? 1));
 }

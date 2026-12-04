@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { FULL_WORKSPACE_ALGORITHM, LEGACY_WORKSPACE_ALGORITHM, validWorkspaceFingerprint, validateScopedWorkspaceSources } from './HandoffWorkspaceScope.mjs';
-import { assertControlReady, withControlLock, resolveSource } from './HandoffControl.mjs';
+import { assertControlReady, withControlLock, resolveSource, controlPaths } from './HandoffControl.mjs';
 
 const HEX = /^[0-9a-f]{64}$/;
 const TOP_LEVEL_KEYS = new Set(['schema_version', 'record_type', 'generation', 'writer_id', 'old_writer_status', 'seal_sequence', 'previous_seal_digest', 'fact_cutoff', 'sealed_at', 'event_id', 'sources', 'source_digest_status', 'rule_baseline', 'objective', 'prohibitions', 'communications', 'workspace', 'remote', 'control_handoff_confidence', 'candidate_verification_status', 'switch_status', 'handoff_phase', 'runtime_acceptance_status', 'professional_acceptance_status', 'transition', 'migration', 'invalidation_conditions', 'seal_digest', 'restrictions', 'authority_recovery']);
@@ -297,35 +297,85 @@ export const HISTORICAL_UNVERIFIED = 'HISTORICAL_UNVERIFIED';
 const STRICT_WORKSPACE_ALGORITHM = FULL_WORKSPACE_ALGORITHM;
 const EXPECTED_HISTORICAL_RESTRICTION_ERRORS = new Set(['control-only historical scoped workspace requires strict current re-observation']);
 export const isFaultTakeover = confirmation => confirmation?.protocol_version === 3 && confirmation.scope === 'FAULT_CONTROL_ONLY_TAKEOVER';
-export const isControlOnly = confirmation => (confirmation?.protocol_version === 2 && confirmation.scope === 'CONTROL_ONLY_TAKEOVER') || isFaultTakeover(confirmation);
-export const authorityRenderVersion = confirmation => isFaultTakeover(confirmation) ? 8 : isControlOnly(confirmation) ? 7 : 6;
-export const authorityRestrictions = transaction => [...new Set([...transaction.observation.restrictions, ...(isControlOnly(transaction.confirmation) ? [HISTORICAL_WORKSPACE_RESTRICTION] : []), ...(isFaultTakeover(transaction.confirmation) ? [HISTORICAL_SOURCE_RESTRICTION] : [])])];
+export const isStoppedMaterialTakeover = confirmation => confirmation?.protocol_version === 4 && confirmation.scope === 'STOPPED_MATERIAL_TAKEOVER';
+export const isControlOnly = confirmation => (confirmation?.protocol_version === 2 && confirmation.scope === 'CONTROL_ONLY_TAKEOVER') || isFaultTakeover(confirmation) || isStoppedMaterialTakeover(confirmation);
+export const authorityRenderVersion = confirmation => isStoppedMaterialTakeover(confirmation) ? 10 : isFaultTakeover(confirmation) ? 8 : isControlOnly(confirmation) ? 7 : 6;
+export const authorityRestrictions = transaction => [...new Set([...transaction.observation.restrictions, ...(isControlOnly(transaction.confirmation) ? [HISTORICAL_WORKSPACE_RESTRICTION] : []), ...(isFaultTakeover(transaction.confirmation) || isStoppedMaterialTakeover(transaction.confirmation) ? [HISTORICAL_SOURCE_RESTRICTION] : [])])];
 export function authorityRequiredFiles(transaction) {
-  return transaction.observation.workspace.required_untracked.map(file => {
+  const index = transaction.observation.sources.status_index;
+  const journal = index.root_ref !== 'external_control_plane' ? `${index.path_ref}.handoff-transaction.json` : null;
+  // A completion journal refers to the completion seal itself. Preserve its
+  // original bytes in the intent; verify its live completion by that binding.
+  return transaction.observation.workspace.required_untracked.filter(file => file.path_ref !== journal).map(file => {
     const change = isControlOnly(transaction.confirmation) && transaction.plan.find(item => item.root_ref === 'source_root' && item.path_ref === file.path_ref);
     return change ? { ...file, sha256: change.after_sha256 } : file;
   });
 }
-export const FAULT_PROJECTION_SOURCES = ['task_contract', 'task_plan', 'progress'];
+export const FAULT_PROJECTION_SOURCES = ['task_contract', 'task_plan', 'progress', 'receiver_task_plan'];
+const frozenMaterialSources = new Set([...CONTROL_IDENTITY_SOURCES, 'control_plane_registry',
+  'loading_record', 'handoff_inventory', 'workspace_preservation']);
 export function controlOnlyContinuityErrors(previous, observation, confirmation, { allowLegacyHistory = false } = {}) {
   const errors = [];
+  if (isStoppedMaterialTakeover(confirmation)) {
+    if (previous?.handoff_phase !== 'MATERIAL_PREPARED' || previous.schema_version < 3) errors.push('stopped material takeover requires an original MATERIAL_PREPARED predecessor');
+    if (previous.workspace?.inflight_scope || observation.workspace?.inflight_scope ||
+        observation.workspace?.worktree_fingerprint?.algorithm !== FULL_WORKSPACE_ALGORITHM) errors.push('stopped material takeover requires a full strict V2 current workspace');
+    if (canonicalJson(Object.keys(previous?.sources ?? {}).sort()) !== canonicalJson(Object.keys(observation.sources ?? {}).sort())) errors.push('stopped material source set changed');
+    for (const [name, source] of Object.entries(previous?.sources ?? {})) {
+      const observed = observation.sources?.[name];
+      for (const field of ['path_ref', 'root_ref', 'owner']) if (source[field] !== observed?.[field]) errors.push(`stopped material source binding changed: ${name}.${field}`);
+      if (frozenMaterialSources.has(name) && source.digest !== observed?.digest) errors.push(`stopped material frozen source changed: ${name}`);
+    }
+    for (const field of ['objective', 'prohibitions', 'invalidation_conditions']) if (canonicalJson(previous?.[field]) !== canonicalJson(observation[field])) errors.push(`stopped material cannot replace historical ${field}`);
+    for (const field of ['root_ref', 'branch']) if (previous.workspace?.[field] !== observation.workspace?.[field]) errors.push(`stopped material workspace ${field} changed`);
+    if (previous.remote?.default_ref !== observation.remote?.default_ref) errors.push('stopped material remote target changed');
+    const oldFiles = previous.workspace?.required_untracked ?? [], files = observation.workspace?.required_untracked ?? [];
+    if (canonicalJson(oldFiles.map(item => item.path_ref).sort()) !== canonicalJson(files.map(item => item.path_ref).sort())) errors.push('stopped material protected file scope changed');
+    const mutable = new Set(Object.entries(previous.sources ?? {}).filter(([name]) => !frozenMaterialSources.has(name))
+      .filter(([, source]) => (source.root_ref ?? 'source_root') === 'source_root').map(([, source]) => source.path_ref));
+    const journalRef = previous.sources?.status_index?.root_ref !== 'external_control_plane'
+      ? `${previous.sources?.status_index?.path_ref}.handoff-transaction.json` : null;
+    for (const item of oldFiles) {
+      if (!mutable.has(item.path_ref) && item.path_ref !== journalRef &&
+          files.find(file => file.path_ref === item.path_ref)?.sha256 !== item.sha256) errors.push(`stopped material protected snapshot changed: ${item.path_ref}`);
+    }
+    if (Date.parse(confirmation.confirmed_at) < Date.parse(previous.sealed_at) ||
+        Date.parse(observation.fact_cutoff) < Date.parse(confirmation.confirmed_at)) errors.push('stopped material requires a current observation after direct confirmation');
+    return errors;
+  }
   if (isFaultTakeover(confirmation)) {
     if (!['TAKEOVER_COMPLETED', 'AUTHORITY_RECOVERY_COMPLETED', 'CURRENT_ATTESTATION'].includes(previous?.handoff_phase)
       || previous.switch_status !== 'COMPLETED') errors.push('fault takeover requires a settled completed predecessor');
     if (observation.workspace?.inflight_scope || observation.workspace?.worktree_fingerprint?.algorithm !== FULL_WORKSPACE_ALGORITHM) errors.push('fault takeover requires a full index-bound strict V2 observation');
     const oldNames = Object.keys(previous?.sources ?? {}), newNames = Object.keys(observation.sources ?? {});
     if (oldNames.some(name => !newNames.includes(name)) || newNames.some(name => !oldNames.includes(name) && !FAULT_PROJECTION_SOURCES.includes(name))
-      || !['task_contract', 'progress'].every(name => newNames.includes(name))) errors.push('fault takeover may only add current task_contract, optional task_plan and progress sources');
+      || !['task_contract', 'progress'].every(name => newNames.includes(name))) errors.push('fault takeover source set is outside the permitted projections');
     for (const [name, source] of Object.entries(previous?.sources ?? {})) {
       for (const field of ['path_ref', 'root_ref', 'owner']) if (source[field] !== observation.sources?.[name]?.[field]) errors.push(`fault takeover changed historical source binding: ${name}.${field}`);
     }
-    for (const name of ['task_contract', 'progress', ...(observation.sources?.task_plan ? ['task_plan'] : [])]) {
+    for (const name of FAULT_PROJECTION_SOURCES.filter(name => observation.sources?.[name])) {
       const source = observation.sources?.[name];
       if (source?.root_ref !== 'source_root' || !relativeRef(source?.path_ref) || source.path_ref.split(/[\\/]+/).includes('.git')) errors.push(`fault takeover requires an existing source-root ${name}`);
     }
     for (const field of ['objective', 'prohibitions', 'invalidation_conditions']) if (canonicalJson(previous?.[field]) !== canonicalJson(observation[field])) errors.push(`fault takeover cannot replace historical ${field}`);
     if (previous?.workspace?.root_ref !== observation.workspace?.root_ref || previous?.remote?.default_ref !== observation.remote?.default_ref) errors.push('fault takeover cannot move the workspace or remote target');
     const currentFiles = new Map(observation.workspace?.required_untracked?.map(item => [item.path_ref, item]));
+    const receiverPlan = observation.sources?.receiver_task_plan;
+    if (receiverPlan) {
+      const historicalPlan = previous?.sources?.task_plan, historicalLoading = previous?.sources?.loading_record;
+      if (!historicalPlan || !historicalLoading || historicalPlan.path_ref !== historicalLoading.path_ref ||
+          historicalPlan.root_ref !== historicalLoading.root_ref || historicalPlan.digest !== historicalLoading.digest ||
+          observation.sources?.task_plan?.digest !== historicalPlan.digest ||
+          observation.sources?.loading_record?.digest !== historicalLoading.digest) {
+        errors.push('fault receiver plan requires an unchanged historical shared plan and loading record');
+      }
+      if (!previous?.sources?.receiver_task_plan && receiverPlan.digest !== historicalPlan?.digest) {
+        errors.push('fault receiver plan must initially be a byte-identical copy of the historical plan');
+      }
+      if (Object.entries(previous?.sources ?? {}).some(([name, source]) =>
+        name !== 'receiver_task_plan' && source.path_ref === receiverPlan.path_ref)) errors.push('fault receiver plan must be distinct from historical sources');
+      if (currentFiles.get(receiverPlan.path_ref)?.sha256 !== receiverPlan.digest) errors.push('fault receiver plan must be a digested required workspace file');
+    }
     if ((previous.workspace?.required_untracked ?? []).some(item => !currentFiles.has(item.path_ref))) errors.push('fault takeover cannot drop protected historical file references');
     const allowedExtra = new Set(FAULT_PROJECTION_SOURCES.map(name => observation.sources?.[name]?.path_ref));
     if ([...currentFiles.keys()].some(ref => !(previous.workspace?.required_untracked ?? []).some(item => item.path_ref === ref) && !allowedExtra.has(ref))) errors.push('fault takeover cannot expand protected file reads beyond the explicit task/plan/progress sources');
@@ -384,6 +434,13 @@ export function validateAuthorityObservation(observation, confirmation, prepared
 // Withdrawal history, not the replaceable canonical journal, gates a new attempt.
 export function validateFreshAuthorityAttempt(history, transaction, preparedAt = null) {
   const errors = [];
+  for (const withdrawal of history.transition_withdrawals ?? []) {
+    const prior = history.intents.find(item => item.transition_digest === withdrawal.intent_digest);
+    if (!prior || (preparedAt && Date.parse(prior.prepared_at) >= Date.parse(preparedAt))) continue;
+    if (transaction.confirmation.evidence_ref === withdrawal.confirmation.evidence_ref ||
+        Date.parse(transaction.confirmation.confirmed_at) <= Date.parse(withdrawal.withdrawn_at) ||
+        Date.parse(transaction.observation.fact_cutoff) <= Date.parse(withdrawal.withdrawn_at)) errors.push('ordinary withdrawal requires new current operator authorization and fresh observation');
+  }
   for (const withdrawal of history.authority_withdrawals ?? []) {
     const prior = history.authority_intents.find(item => item.recovery_digest === withdrawal.intent_digest);
     if (!prior || (preparedAt && Date.parse(prior.prepared_at) >= Date.parse(preparedAt))) continue;
@@ -392,8 +449,8 @@ export function validateFreshAuthorityAttempt(history, transaction, preparedAt =
   return errors;
 }
 export function validateAuthorityEventAvailability(history, eventId) {
-  const reserved = new Set([...history.records, ...history.intents, ...history.recoveries, ...history.authority_intents, ...history.authority_withdrawals].map(item => item.event_id));
-  for (const intent of history.authority_intents) reserved.add(`${intent.event_id}:withdrawal`);
+  const reserved = new Set([...history.records, ...history.intents, ...history.recoveries, ...history.authority_intents, ...history.authority_withdrawals, ...(history.transition_withdrawals ?? [])].map(item => item.event_id));
+  for (const intent of [...history.authority_intents, ...history.intents]) reserved.add(`${intent.event_id}:withdrawal`);
   return [eventId, `${eventId}:withdrawal`].some(value => reserved.has(value)) ? ['authority recovery event or reserved withdrawal event already exists'] : [];
 }
 
@@ -416,7 +473,7 @@ function validateAuthorityIntent(intent) {
   }
   if (tx.workspace_projection?.version !== 2) errors.push('authority recovery requires an unamended frozen workspace projection');
   if (tx.prior_journal !== null) {
-    try { const prior = JSON.parse(Buffer.from(tx.prior_journal, 'base64')); if (!((prior.protocol_version === 1 && prior.status === 'COMPLETED') || (prior.protocol_version === 2 && prior.record_type === 'handoff-authority-recovery-transaction' && ['COMPLETED', 'ROLLED_BACK_STOPPED'].includes(prior.status)))) errors.push('only settled original journals may be archived'); }
+    try { const prior = JSON.parse(Buffer.from(tx.prior_journal, 'base64')); if (!((prior.protocol_version === 1 && ['COMPLETED', 'ROLLED_BACK_STOPPED'].includes(prior.status)) || (prior.protocol_version === 2 && prior.record_type === 'handoff-authority-recovery-transaction' && ['COMPLETED', 'ROLLED_BACK_STOPPED'].includes(prior.status)))) errors.push('only settled original journals may be archived'); }
     catch { errors.push('invalid prior completed journal backup'); }
   }
   return errors;
@@ -445,10 +502,50 @@ function authorityLinkErrors(seal, previous, intent, historyOptions) {
   if (seal.communications?.status !== 'NONE' || seal.runtime_acceptance_status !== 'NOT_RUN' || seal.professional_acceptance_status !== 'NOT_RUN') errors.push('authority recovery cannot inherit business acceptance or communication authority');
   return errors;
 }
+const transitionWithdrawalDigest = record => digest(canonicalJson(Object.fromEntries(
+  Object.entries(record).filter(([key]) => key !== 'withdrawal_digest'))));
+const restoredOrdinaryControl = previous => controlNames.map(name => ({
+  name, path_ref: previous.sources[name].path_ref, root_ref: previous.sources[name].root_ref ?? 'source_root',
+  sha256: previous.sources[name].digest
+}));
+function transitionWithdrawalErrors(value, intent, previous) {
+  const fields = ['record_type', 'intent_digest', 'previous_seal_digest', 'previous_sequence',
+    'event_id', 'withdrawn_at', 'confirmation', 'restored_control', 'journal', 'journal_sha256', 'withdrawal_digest'];
+  if (!exactKeys(value, fields) || fields.some(field => !Object.hasOwn(value, field)) ||
+      value.record_type !== 'handoff-transition-withdrawal' || !intent || !previous ||
+      value.withdrawal_digest !== transitionWithdrawalDigest(value) ||
+      !HEX.test(value.journal_sha256 ?? '') || typeof value.journal !== 'string' ||
+      digest(Buffer.from(value.journal, 'base64')) !== value.journal_sha256 || !iso(value.withdrawn_at) ||
+      value.intent_digest !== intent.transition_digest || value.event_id !== `${intent.event_id}:withdrawal` ||
+      value.previous_seal_digest !== intent.previous_seal_digest || value.previous_sequence !== intent.previous_sequence ||
+      previous.seal_digest !== intent.previous_seal_digest ||
+      canonicalJson(value.restored_control) !== canonicalJson(restoredOrdinaryControl(previous)) ||
+      Date.parse(value.withdrawn_at) < Date.parse(intent.prepared_at) ||
+      Date.parse(value.withdrawn_at) < Date.parse(previous.sealed_at)) return ['invalid immutable ordinary withdrawal'];
+  const errors = validateDirectConfirmation(value.confirmation, {
+    writerId: intent.next_writer_id, platformTaskId: value.confirmation?.recipient_platform_id,
+    projectKey: value.confirmation?.project_key
+  }, previous);
+  try {
+    const journal = JSON.parse(Buffer.from(value.journal, 'base64'));
+    if (journal.protocol_version !== 1 || journal.status !== 'ROLLED_BACK_STOPPED' ||
+        journal.event_id !== intent.event_id || journal.intent_digest !== intent.transition_digest ||
+        journal.previous_seal_digest !== previous.seal_digest || journal.rolled_back_at !== value.withdrawn_at ||
+        canonicalJson(journal.confirmation) !== canonicalJson(value.confirmation)) errors.push('ordinary withdrawal frozen journal mismatch');
+  } catch { errors.push('ordinary withdrawal frozen journal is unreadable'); }
+  if (intent.authorization && canonicalJson(value.confirmation) !== canonicalJson(intent.authorization)) errors.push('ordinary withdrawal authorization differs from the immutable intent');
+  return errors;
+}
+function ordinaryPriorJournalErrors(history, transaction, previousDigest) {
+  const withdrawal = history.transition_withdrawals?.find(item => item.previous_seal_digest === previousDigest);
+  if (!withdrawal) return [];
+  return isStoppedMaterialTakeover(transaction.confirmation) && transaction.prior_journal === withdrawal.journal
+    ? [] : ['ordinary withdrawal requires its archived stopped journal and the stopped-material protocol'];
+}
 export function readChain(dir, { ignoreOwnLock = false } = {}) {
   const errors = [];
   if (!fs.existsSync(dir)) return { records: [], errors: ['seal directory missing'] };
-  const leftovers = fs.readdirSync(dir).filter(name => (name === '.handoff.lock' && !ignoreOwnLock) || name.includes('.tmp') || (!/^handoff-state\.\d+\.[0-9a-f]{64}\.json$/.test(name) && !/^handoff-transition\.\d+\.[0-9a-f]{64}\.json$/.test(name) && !/^handoff-transition-recovery\.\d+\.[0-9a-f]{64}\.json$/.test(name) && !/^handoff-authority-(?:recovery|withdrawal)\.\d+\.[0-9a-f]{64}\.json$/.test(name) && name !== '.handoff.lock'));
+  const leftovers = fs.readdirSync(dir).filter(name => (name === '.handoff.lock' && !ignoreOwnLock) || name.includes('.tmp') || (!/^handoff-state\.\d+\.[0-9a-f]{64}\.json$/.test(name) && !/^handoff-transition\.\d+\.[0-9a-f]{64}\.json$/.test(name) && !/^handoff-transition-(?:recovery|withdrawal)\.\d+\.[0-9a-f]{64}\.json$/.test(name) && !/^handoff-authority-(?:recovery|withdrawal)\.\d+\.[0-9a-f]{64}\.json$/.test(name) && name !== '.handoff.lock'));
   leftovers.forEach(name => fail(errors, `recovery artifact present: ${name}`));
   const records = [];
   for (const file of sealFiles(dir)) {
@@ -483,6 +580,17 @@ export function readChain(dir, { ignoreOwnLock = false } = {}) {
   }
   const seen = new Set();
   const seenEventIds = new Set();
+  const transitionWithdrawals = new Map();
+  for (const file of fs.readdirSync(dir).filter(name => /^handoff-transition-withdrawal\./.test(name))) {
+    try {
+      const value = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+      const intent = intents.get(value.intent_digest), previous = records.find(record => record.seal_digest === intent?.previous_seal_digest);
+      const issues = transitionWithdrawalErrors(value, intent, previous);
+      if (issues.length || transitionWithdrawals.has(value.intent_digest) ||
+          file !== `handoff-transition-withdrawal.${value.previous_sequence}.${value.withdrawal_digest}.json`) throw new Error(issues.join('; ') || 'duplicate or misnamed ordinary withdrawal');
+      transitionWithdrawals.set(value.intent_digest, value);
+    } catch (error) { fail(errors, `${file}: ${error.message}`); }
+  }
   const authorityIntents = new Map(), authorityWithdrawals = new Map();
   for (const file of fs.readdirSync(dir).filter(name => /^handoff-authority-recovery\./.test(name))) {
     try { const intent = readAuthorityIntent(path.join(dir, file)); authorityIntents.set(intent.recovery_digest, intent); }
@@ -534,6 +642,7 @@ export function readChain(dir, { ignoreOwnLock = false } = {}) {
   for (const seal of records) if (seal.transition?.intent_digest) consumed.set(seal.transition.intent_digest, (consumed.get(seal.transition.intent_digest) ?? 0) + 1);
   for (const [intentDigest, count] of consumed) if (count > 1) fail(errors, `transition intent consumed more than once: ${intentDigest}`);
   for (const [intentDigest, recovery] of recoveries) {
+    if (transitionWithdrawals.has(intentDigest)) fail(errors, `withdrawn transition cannot be recovered: ${intentDigest}`);
     if (consumed.has(intentDigest)) fail(errors, `recovered transition intent was consumed: ${intentDigest}`);
     if (seenEventIds.has(recovery.event_id) || [...intents.values()].some(intent => intent.event_id === recovery.event_id) || [...recoveries.values()].filter(other => other.event_id === recovery.event_id).length !== 1) fail(errors, `recovery event_id already exists: ${recovery.event_id}`);
     const predecessor = records.find(record => record.seal_digest === recovery.previous_seal_digest);
@@ -541,13 +650,22 @@ export function readChain(dir, { ignoreOwnLock = false } = {}) {
     const successor = records.find(record => record.seal_sequence === recovery.previous_sequence + 1);
     if (successor && (successor.handoff_phase !== 'CURRENT_ATTESTATION' || successor.generation !== recovery.generation || successor.writer_id !== recovery.writer_id || Date.parse(successor.sealed_at) < Date.parse(recovery.recovered_at))) fail(errors, `recovered intent must be followed by same-writer current attestation: ${intentDigest}`);
   }
-  const pendingIntents = [...intents.values()].filter(intent => !consumed.has(intent.transition_digest) && !recoveries.has(intent.transition_digest));
+  for (const [intentDigest, withdrawal] of transitionWithdrawals) {
+    if (consumed.has(intentDigest)) fail(errors, `withdrawn transition was consumed: ${intentDigest}`);
+    if ([...records, ...intents.values(), ...recoveries.values(), ...authorityIntents.values(), ...authorityWithdrawals.values()]
+      .some(item => item.event_id === withdrawal.event_id) ||
+        [...transitionWithdrawals.values()].filter(item => item.event_id === withdrawal.event_id).length !== 1) fail(errors, 'ordinary withdrawal event reused');
+  }
+  const pendingIntents = [...intents.values()].filter(intent => !consumed.has(intent.transition_digest) && !recoveries.has(intent.transition_digest) && !transitionWithdrawals.has(intent.transition_digest));
   const latest = records.at(-1);
   for (const intent of pendingIntents) if (!latest || intent.previous_seal_digest !== latest.seal_digest || intent.previous_sequence !== latest.seal_sequence || intent.previous_generation !== latest.generation || intent.previous_writer_id !== latest.writer_id) fail(errors, `stale unconsumed transition intent: ${intent.transition_digest}`);
   const pendingAuthority = [];
   const authorityEvents = new Set();
   for (const intent of authorityIntents.values()) {
-    validateFreshAuthorityAttempt({ authority_intents: [...authorityIntents.values()], authority_withdrawals: [...authorityWithdrawals.values()] }, intent.transaction, intent.prepared_at).forEach(error => fail(errors, error));
+    ordinaryPriorJournalErrors({ transition_withdrawals: [...transitionWithdrawals.values()] },
+      intent.transaction, intent.previous_seal_digest).forEach(error => fail(errors, error));
+    validateFreshAuthorityAttempt({ intents: [...intents.values()], transition_withdrawals: [...transitionWithdrawals.values()],
+      authority_intents: [...authorityIntents.values()], authority_withdrawals: [...authorityWithdrawals.values()] }, intent.transaction, intent.prepared_at).forEach(error => fail(errors, error));
     const predecessor = records.find(record => record.seal_digest === intent.previous_seal_digest);
     if (!predecessor || predecessor.schema_version < 3 || predecessor.seal_sequence !== intent.previous_sequence || predecessor.generation !== intent.previous_generation || predecessor.writer_id !== intent.previous_writer_id || Date.parse(intent.prepared_at) < Date.parse(predecessor.sealed_at)) fail(errors, 'authority recovery predecessor missing, mismatched or time rollback');
     if (authorityEvents.has(intent.event_id) || [...intents.values(), ...recoveries.values()].some(record => record.event_id === intent.event_id)) fail(errors, 'authority recovery event reused');
@@ -567,7 +685,7 @@ export function readChain(dir, { ignoreOwnLock = false } = {}) {
     if (withdrawalEvents.has(withdrawal.event_id) || [...records, ...intents.values(), ...recoveries.values(), ...authorityIntents.values()].some(record => record.event_id === withdrawal.event_id)) fail(errors, 'authority withdrawal event reused');
     withdrawalEvents.add(withdrawal.event_id);
   }
-  return { records, intents: [...intents.values()], recoveries: [...recoveries.values()], pending_intents: pendingIntents, authority_intents: [...authorityIntents.values()], authority_withdrawals: [...authorityWithdrawals.values()], pending_authority_recoveries: pendingAuthority, historical_assurance: hasLegacyRecords ? 'LEGACY_UNVERIFIED' : 'STRICT_V3', errors };
+  return { records, intents: [...intents.values()], recoveries: [...recoveries.values()], transition_withdrawals: [...transitionWithdrawals.values()], pending_intents: pendingIntents, authority_intents: [...authorityIntents.values()], authority_withdrawals: [...authorityWithdrawals.values()], pending_authority_recoveries: pendingAuthority, historical_assurance: hasLegacyRecords ? 'LEGACY_UNVERIFIED' : 'STRICT_V3', errors };
 }
 
 // Read-only inspection for the old control-only recovery layout.  This does
@@ -686,7 +804,8 @@ export function verifyChain(dir, options = {}) {
     ? verifyControlIdentity(latest, options) : { status: 'NOT_CHECKED', errors: [] };
   if (identity.status === 'FAIL') result.errors.push(...identity.errors);
   const awaitingRecoveryAttestation = result.recoveries?.some(recovery => recovery.previous_seal_digest === latest?.seal_digest);
-  const controlStatus = result.errors.length || result.pending_authority_recoveries?.length || awaitingRecoveryAttestation || latest?.switch_status === 'BLOCKED' || latestSourceStatus !== 'PASS' || identity.status !== 'PASS' ? 'BLOCKED' : 'READY';
+  const awaitingWithdrawalRestart = result.transition_withdrawals?.some(item => item.previous_seal_digest === latest?.seal_digest);
+  const controlStatus = result.errors.length || result.pending_authority_recoveries?.length || awaitingRecoveryAttestation || awaitingWithdrawalRestart || latest?.switch_status === 'BLOCKED' || latestSourceStatus !== 'PASS' || identity.status !== 'PASS' ? 'BLOCKED' : 'READY';
   const handoffReady = controlStatus === 'READY' && latest && ['READY', 'READY_WITH_RESTRICTIONS', 'COMPLETED'].includes(latest.switch_status);
   return { ...result, latest, latest_source_status: latestSourceStatus, control_identity_status: identity.status, control_identity_errors: identity.errors, control_status: controlStatus, handoff_ready: Boolean(handoffReady), transition_status: result.pending_intents?.length ? 'PENDING' : 'SETTLED', recovery_status: awaitingRecoveryAttestation ? 'AWAITING_ATTESTATION' : 'SETTLED', status: result.errors.length ? 'BLOCKED' : 'PASS' };
 }
@@ -745,7 +864,7 @@ function recoverTransitionLocked(dir, { sourceRoot, externalControlPlaneRoot, ex
     const predecessor = current.latest;
     if (predecessor.seal_digest !== expectedPreviousDigest) throw new Error('expected previous digest mismatch');
     if (current.pending_intents.length !== 1 || current.pending_intents[0].transition_digest !== expectedIntentDigest) throw new Error('expected unique pending transition intent mismatch');
-    if (current.records.some(record => record.event_id === eventId) || current.intents.some(intent => intent.event_id === eventId) || current.recoveries.some(recovery => recovery.event_id === eventId) || [...(current.authority_intents ?? []), ...(current.authority_withdrawals ?? [])].some(record => record.event_id === eventId) || current.authority_intents?.some(record => `${record.event_id}:withdrawal` === eventId)) throw new Error('event_id already exists in the handoff chain');
+    if (validateAuthorityEventAvailability(current, eventId).length) throw new Error('event_id already exists in the handoff chain');
     const intent = current.pending_intents[0];
     if (Date.parse(recoveredAt) < Date.parse(intent.prepared_at) || Date.parse(recoveredAt) < Date.parse(predecessor.sealed_at)) throw new Error('recovery time precedes the intent or predecessor');
     const protectedSources = new Set([...CONTROL_IDENTITY_SOURCES, 'control_plane_registry']);
@@ -793,7 +912,8 @@ function prepareTransitionLocked(dir, { sourceRoot, externalControlPlaneRoot, ex
     if (!generationTransition) throw new Error('transition intent requires the next generation and a different writer');
     if (current.pending_intents.length || current.pending_authority_recoveries?.length) throw new Error('an unconsumed transition intent or authority recovery intent already exists');
     if (current.recoveries.some(recovery => recovery.previous_seal_digest === previous.seal_digest)) throw new Error('recovered intent requires a new current attestation before preparing another transition');
-    if (current.records.some(record => record.event_id === eventId) || current.intents.some(intent => intent.event_id === eventId) || current.recoveries.some(recovery => recovery.event_id === eventId) || [...(current.authority_intents ?? []), ...(current.authority_withdrawals ?? [])].some(record => record.event_id === eventId) || current.authority_intents?.some(record => `${record.event_id}:withdrawal` === eventId)) throw new Error('event_id already exists in the handoff chain');
+    if (current.transition_withdrawals.some(item => item.previous_seal_digest === previous.seal_digest)) throw new Error('STOPPED_MATERIAL_RECOVERY_REQUIRED: ordinary withdrawal requires a fresh restricted receiver event');
+    if (validateAuthorityEventAvailability(current, eventId).length) throw new Error('event_id already exists or is reserved by a withdrawal in the handoff chain');
     if (Date.parse(preparedAt) < Date.parse(previous.sealed_at)) throw new Error('transition prepared_at precedes predecessor seal');
     const intent = {
       record_type: authorization ? 'handoff-direct-transition-intent' : 'handoff-transition-intent', previous_seal_digest: previous.seal_digest, previous_sequence: previous.seal_sequence,
@@ -829,6 +949,38 @@ function writeAuthorityRecord(dir, create) {
     return { record, file };
   } finally { fs.closeSync(fd); fs.unlinkSync(lock); }
 }
+export function withdrawTransition(dir, journal, options) {
+  const initial = readChain(dir), anchor = initial.records.find(record => record.seal_digest === journal.previous_seal_digest);
+  if (!anchor) throw new Error('ordinary withdrawal predecessor is missing');
+  return withControlLock(anchor, options, () => writeAuthorityRecord(dir, history => {
+    const previous = history.records.at(-1);
+    const intent = history.intents.find(item => item.transition_digest === journal.intent_digest);
+    if (history.errors.length || !intent || previous?.seal_digest !== journal.previous_seal_digest ||
+        intent.event_id !== journal.event_id || history.records.some(record => record.transition?.intent_digest === intent.transition_digest) ||
+        history.recoveries.some(record => record.intent_digest === intent.transition_digest)) throw new Error('ordinary withdrawal forbidden after completion or history change');
+    const paths = controlPaths(previous, options), bytes = fs.readFileSync(paths.journal);
+    if (journal.status !== 'ROLLED_BACK_STOPPED' || canonicalJson(JSON.parse(bytes)) !== canonicalJson(journal)) throw new Error('ordinary withdrawal requires its exact stopped canonical journal');
+    for (const source of restoredOrdinaryControl(previous)) {
+      if (digest(fs.readFileSync(resolveSource(source, options))) !== source.sha256) throw new Error('ordinary withdrawal requires every control target restored to before bytes');
+    }
+    const identity = observeControlIdentity(previous, options);
+    if (identity.status !== 'PASS') throw new Error('ordinary withdrawal stopped identity is not verified');
+    let record = history.transition_withdrawals.find(item => item.intent_digest === intent.transition_digest);
+    if (record && record.journal_sha256 !== digest(bytes)) throw new Error('ordinary withdrawal journal changed after settlement');
+    if (!record) {
+      if (validateAuthorityEventAvailability({ ...history, intents: history.intents.filter(item => item !== intent) }, `${intent.event_id}:withdrawal`).length) throw new Error('ordinary withdrawal event already exists');
+      record = { record_type: 'handoff-transition-withdrawal', intent_digest: intent.transition_digest,
+        previous_seal_digest: previous.seal_digest, previous_sequence: previous.seal_sequence,
+        event_id: `${intent.event_id}:withdrawal`, withdrawn_at: journal.rolled_back_at,
+        confirmation: structuredClone(journal.confirmation), restored_control: restoredOrdinaryControl(previous),
+        journal: bytes.toString('base64'), journal_sha256: digest(bytes), withdrawal_digest: '' };
+      record.withdrawal_digest = transitionWithdrawalDigest(record);
+    }
+    const issues = transitionWithdrawalErrors(record, intent, previous);
+    if (issues.length) throw new Error(issues.join('; '));
+    return { record, filename: `handoff-transition-withdrawal.${previous.seal_sequence}.${record.withdrawal_digest}.json` };
+  }));
+}
 export function prepareAuthorityRecovery(dir, transaction, options) {
   return withControlLock(transaction.observation, options, () => writeAuthorityRecord(dir, history => {
     if (history.errors.length || history.pending_intents.length || history.pending_authority_recoveries.length) throw new Error('authority recovery requires intact, settled original history');
@@ -841,6 +993,7 @@ export function prepareAuthorityRecovery(dir, transaction, options) {
     if (Date.parse(record.prepared_at) < Date.parse(previous.sealed_at)) throw new Error('authority prepared_at precedes predecessor seal');
     record.recovery_digest = authorityHash(record);
     const errors = validateAuthorityIntent(record);
+    errors.push(...ordinaryPriorJournalErrors(history, transaction, previous.seal_digest));
     errors.push(...validateFreshAuthorityAttempt(history, transaction));
     const observation = transaction.observation;
     errors.push(...validateAuthorityConfirmation(transaction.confirmation, observation, transaction.recipient, previous));
@@ -961,7 +1114,7 @@ function planSealAppendFromState(dir, draft, { expectedPreviousDigest, sourceRoo
   if (seal.handoff_phase === 'CURRENT_ATTESTATION' && (!previous || seal.generation !== previous.generation || seal.writer_id !== previous.writer_id || transitionTicket)) throw new Error('current attestation requires an existing seal with the same generation and writer');
   seal.seal_sequence = (previous?.seal_sequence ?? 0) + 1;
   seal.previous_seal_digest = previous?.seal_digest ?? null;
-  if (current.authority_withdrawals?.some(record => record.event_id === seal.event_id) || current.authority_intents?.some(record => `${record.event_id}:withdrawal` === seal.event_id) || current.records.some(record => record.event_id === seal.event_id) || current.intents.some(previousIntent => previousIntent.event_id === seal.event_id && previousIntent.transition_digest !== intent?.transition_digest) || current.recoveries.some(recovery => recovery.event_id === seal.event_id) || current.authority_intents?.some(record => record.event_id === seal.event_id && record.recovery_digest !== authority?.recovery_digest)) throw new Error('event_id already exists in the handoff chain');
+  if (current.transition_withdrawals?.some(record => record.event_id === seal.event_id || record.intent_digest === intent?.transition_digest) || current.intents.some(record => `${record.event_id}:withdrawal` === seal.event_id) || current.authority_withdrawals?.some(record => record.event_id === seal.event_id) || current.authority_intents?.some(record => `${record.event_id}:withdrawal` === seal.event_id) || current.records.some(record => record.event_id === seal.event_id) || current.intents.some(previousIntent => previousIntent.event_id === seal.event_id && previousIntent.transition_digest !== intent?.transition_digest) || current.recoveries.some(recovery => recovery.event_id === seal.event_id) || current.authority_intents?.some(record => record.event_id === seal.event_id && record.recovery_digest !== authority?.recovery_digest)) throw new Error('event_id already exists in the handoff chain');
   if (previous && Date.parse(seal.fact_cutoff) < Date.parse(previous.fact_cutoff)) throw new Error('fact_cutoff rollback');
   if (previous && Date.parse(seal.sealed_at) < Date.parse(previous.sealed_at)) throw new Error('sealed_at rollback');
   if (intent && Date.parse(intent.prepared_at) > Date.parse(seal.sealed_at)) throw new Error('transition prepared_at follows takeover seal');

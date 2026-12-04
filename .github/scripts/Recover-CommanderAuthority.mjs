@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { canonicalJson, sealDigest, readChain, verifyChain, verifySourceFiles, observeControlIdentity, validateAuthorityConfirmation, validateAuthorityObservation, validateFreshAuthorityAttempt, validateAuthorityEventAvailability, prepareAuthorityRecovery, readAuthorityIntent, withdrawAuthorityRecovery, authorityWithdrawalTime, appendSeal } from './HandoffSeal.mjs';
 import { byteDigest, resolveSource, controlPaths, assertPrivateControlStorage, withControlTransaction, writeAtomic, writeJournal, verifyAuthorityJournalCompletion } from './HandoffControl.mjs';
 import { buildControlPlan, renderCurrent, assertRenderedCurrentIdentity, recheckDependencies, verifyCompletedTakeoverJournal } from './Takeover-Handoff.mjs';
-import { verifyRuleManifest, verifyWorkspaceBaseline, readGitWorkspaceBaseline, readLiveRemoteBaseline, verifyHandoffInventory } from './Prepare-Handoff.mjs';
+import { verifyRuleManifest, verifyWorkspaceBaseline, readGitWorkspaceBaseline, readLiveRemoteBaseline, verifyHandoffInventory, observeHandoffInventory } from './Prepare-Handoff.mjs';
 import { captureTransactionWorkspace, verifyTransactionWorkspace } from './HandoffTransactionWorkspace.mjs';
-import { adoptReceiverState, deriveReceiverAdoption, readCommittedReceiverAdoption, preflightReceiverAdoption } from './Receiver-State-Adoption.mjs';
-import { isControlOnly, isFaultTakeover, authorityRenderVersion, authorityRestrictions, authorityRequiredFiles, controlOnlyContinuityErrors, HISTORICAL_WORKSPACE_RESTRICTION, FAULT_PROJECTION_SOURCES } from './HandoffSeal.mjs';
+import { adoptReceiverState, deriveReceiverAdoption, readCommittedReceiverAdoption, preflightReceiverAdoption, receiverAdoptionFailure } from './Receiver-State-Adoption.mjs';
+import { isControlOnly, isFaultTakeover, isStoppedMaterialTakeover, authorityRenderVersion, authorityRestrictions, authorityRequiredFiles, controlOnlyContinuityErrors, HISTORICAL_WORKSPACE_RESTRICTION, FAULT_PROJECTION_SOURCES } from './HandoffSeal.mjs';
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (a, b) => canonicalJson(a) === canonicalJson(b);
@@ -43,12 +43,7 @@ function attachReceiverAdoption(result, options) {
     return {
       ...result,
       control_handoff: 'COMPLETED',
-      receiver_adoption: {
-        status: 'BLOCKED',
-        retryable: true,
-        error: error.message,
-        next: '保留已完成的中央控制权；修复接收方采用依赖后，用同一事件和配置重试采用，不重复提交控制权'
-      }
+      receiver_adoption: receiverAdoptionFailure(error)
     };
   }
 }
@@ -77,7 +72,8 @@ function confirmationFor(options, observation, previous) {
 }
 function settledAuthorityForFreshMaterial(journal, completed, history, options) {
   const material = history.records[0];
-  if (options.confirmation?.protocol_version !== 2 || options.confirmation.scope !== 'CONTROL_ONLY_TAKEOVER' ||
+  if ((!isStoppedMaterialTakeover(options.confirmation) &&
+       (options.confirmation?.protocol_version !== 2 || options.confirmation.scope !== 'CONTROL_ONLY_TAKEOVER')) ||
       history.records.length !== 1 || material?.schema_version !== 4 ||
       material.handoff_phase !== 'MATERIAL_PREPARED' || material.seal_sequence !== 1 ||
       material.previous_seal_digest !== null) return false;
@@ -131,9 +127,17 @@ function settledAuthorityForFreshMaterial(journal, completed, history, options) 
   return true;
 }
 function priorJournal(paths, history, options) {
-  if (!fs.existsSync(paths.journal)) return null;
+  const ordinaryWithdrawal = history.transition_withdrawals.find(item =>
+    item.previous_seal_digest === history.records.at(-1).seal_digest);
+  if (!fs.existsSync(paths.journal)) return ordinaryWithdrawal?.journal ?? null;
   const bytes = fs.readFileSync(paths.journal), journal = JSON.parse(bytes);
-  if (journal.protocol_version === 1 && journal.status === 'COMPLETED') {
+  if (journal.protocol_version === 1 && journal.status === 'ROLLED_BACK_STOPPED') {
+    assert(ordinaryWithdrawal && ordinaryWithdrawal.intent_digest === journal.intent_digest &&
+      ordinaryWithdrawal.journal_sha256 === byteDigest(bytes) &&
+      ordinaryWithdrawal.journal === bytes.toString('base64'),
+    'ordinary stopped journal requires its immutable withdrawal evidence');
+  } else if (journal.protocol_version === 1 && journal.status === 'COMPLETED') {
+    assert(!ordinaryWithdrawal, 'ordinary withdrawal cannot be replaced by an old completion journal');
     const completed = verifyCompletedTakeoverJournal(journal, { ...options, eventId: journal.event_id,
       confirmation: journal.confirmation, workspaceAmendment: journal.workspace_projection?.amendment,
       recipient: { writerId: journal.draft?.writer_id, platformTaskId: journal.confirmation?.recipient_platform_id, projectKey: journal.confirmation?.project_key }
@@ -163,6 +167,7 @@ function priorJournal(paths, history, options) {
 // Read-only preflight. Its observation is explicitly a receiver's snapshot,
 // never MATERIAL_PREPARED signed or appended on behalf of the observed writer.
 export function planAuthorityRecovery(options) {
+  assert(!options.transactionWorkflowRoot, 'frozen transaction rules are only supported for an existing immutable authority event');
   assert(options.adoption === undefined, 'receiver readiness: explicit adoption is only supported for a frozen or completed event; new authority recovery requires automatic binding');
   const preparedAt = options.preparedAt === undefined ? new Date().toISOString() : options.preparedAt;
   const history = historyFor(options), previous = history.records.at(-1), observation = normalizedObservation(options.observation, options.confirmation, preparedAt);
@@ -195,6 +200,14 @@ export function planAuthorityRecovery(options) {
       Object.entries(previous.sources).some(([name, source]) => projectionNames.includes(name) && resolveSource(source, options) === file)),
     'fault task/progress projections alias historical or control evidence');
     assert(added.every(file => !file.startsWith(`${fs.realpathSync(options.sealDirectory)}${path.sep}`)), 'fault task/progress cannot be inside immutable seal storage');
+    const receiverPlan = observation.sources.receiver_task_plan;
+    if (receiverPlan) {
+      const file = resolveSource(receiverPlan, options);
+      assert(fs.statSync(file).nlink === 1, 'fault receiver plan must be a separate file, without hard links');
+      const ignored = spawnSync('git', ['-C', options.sourceRoot, 'check-ignore', '--quiet', '--', receiverPlan.path_ref]);
+      const tracked = spawnSync('git', ['-C', options.sourceRoot, '--literal-pathspecs', 'ls-files', '--', receiverPlan.path_ref], { encoding: 'utf8' });
+      assert(ignored.status === 0 && tracked.status === 0 && !tracked.stdout.trim(), 'fault receiver plan must be ignored and untracked');
+    }
   }
   const errors = verifySourceFiles(observation, options.sourceRoot, options.externalControlPlaneRoot);
   assert(!errors.length, errors.join('; '));
@@ -207,9 +220,12 @@ export function planAuthorityRecovery(options) {
   assert(manifest.rule_version === observation.rule_baseline.rule_version && byteDigest(fs.readFileSync(manifestPath)) === observation.rule_baseline.manifest_sha256, 'RULE_REBASE_PENDING: observation must use verified current rules');
   const workspaceErrors = verifyWorkspaceBaseline(options.sourceRoot, observation.workspace, observation.sources, { externalControlPlaneRoot: options.externalControlPlaneRoot, ruleBaseline: observation.rule_baseline, workflowRepositoryRoot: path.resolve(workflowRoot, '../..') });
   assert(!workspaceErrors.length, workspaceErrors.join('; '));
-  // The unchanged inventory certifies historical material, not the receiver's
-  // independently refreshed rule and remote observations.
-  if (!isFaultTakeover(options.confirmation)) verifyHandoffInventory(isControlOnly(options.confirmation) ? previous : observation, options);
+  const historicalInventory = isControlOnly(options.confirmation) && !isFaultTakeover(options.confirmation);
+  const prior = historicalInventory ? priorJournal(controlPaths(observation, options), history, options) : null;
+  // A verified stopped predecessor need not become ACTIVE to inspect historical
+  // inventory. All inventory fields still match; this observation grants no READY.
+  if (historicalInventory) observeHandoffInventory(previous, options);
+  else if (!isFaultTakeover(options.confirmation)) verifyHandoffInventory(observation, options);
   let remote;
   try { remote = readLiveRemoteBaseline(options.sourceRoot, observation.remote.default_ref); }
   catch (error) { assert(!['REMOTE_PROBE_TIMEOUT', 'REMOTE_PROBE_ABORTED'].includes(error.code) && !options.remoteRequired && observation.remote.status === 'UNKNOWN' && observation.restrictions.includes('REMOTE_UNOBSERVED'), `REMOTE_RECHECK_REQUIRED: ${error.message}`); }
@@ -223,7 +239,7 @@ export function planAuthorityRecovery(options) {
     const relative = path.relative(fs.realpathSync(options.sourceRoot), resolveSource(item, options)).replaceAll('\\', '/');
     assert(!observation.workspace.required_untracked.some(file => file.path_ref === relative), 'control-only external control alias in required files needs explicit source-root binding');
   }
-  const transaction = { observation, recipient: structuredClone(options.recipient), confirmation: structuredClone(options.confirmation), plan, workspace_projection, prior_journal: priorJournal(controlPaths(observation, options), history, options) };
+  const transaction = { observation, recipient: structuredClone(options.recipient), confirmation: structuredClone(options.confirmation), plan, workspace_projection, prior_journal: historicalInventory ? prior : priorJournal(controlPaths(observation, options), history, options) };
   return { previous, transaction };
 }
 function journalFor(intent, options) {
@@ -273,14 +289,21 @@ function completionDraft(intent, workspace) {
   if (isControlOnly(tx.confirmation)) {
     draft.restrictions = authorityRestrictions(tx);
     draft.candidate_verification_status = 'PASS_WITH_RESTRICTIONS';
-    draft.workspace.required_untracked = authorityRequiredFiles(tx);
   }
+  draft.workspace.required_untracked = authorityRequiredFiles(tx);
   for (const item of tx.plan) for (const name of item.names) { draft.sources[name].digest = item.after_sha256; draft.sources[name].fact_cutoff = intent.prepared_at; }
   return draft;
 }
 function dependencies(intent, options) {
   const tx = intent.transaction, observation = tx.observation;
-  recheckDependencies({ draft: observation, workspace_projection: tx.workspace_projection, plan: tx.plan }, options, observation);
+  let transactionOptions = options;
+  if (options.transactionWorkflowRoot) {
+    const currentRoot = options.workflowRoot || defaultRules;
+    verifyRuleManifest(currentRoot, options.manifestPath || path.join(currentRoot, '规则刷新manifest.json'));
+    const frozenRoot = fs.realpathSync(options.transactionWorkflowRoot);
+    transactionOptions = { ...options, workflowRoot: frozenRoot, manifestPath: path.join(frozenRoot, '规则刷新manifest.json') };
+  }
+  recheckDependencies({ draft: observation, workspace_projection: tx.workspace_projection, plan: tx.plan }, transactionOptions, observation, intent);
   const live = structuredClone(observation);
   for (const item of tx.plan) for (const name of item.names) live.sources[name].digest = byteDigest(fs.readFileSync(resolveSource(item, options)));
   const errors = verifySourceFiles(live, options.sourceRoot, options.externalControlPlaneRoot);
@@ -292,6 +315,9 @@ function readCompletedJournal(file, expected, anchor, options) {
   verifyAuthorityJournalCompletion(actual, anchor, options);
 }
 function completionScope(intent) {
+  if (isStoppedMaterialTakeover(intent.transaction.confirmation)) return { protocol: 'STOPPED_MATERIAL_V1',
+    historical_workspace: 'NOT_CERTIFIED', historical_sources: 'NOT_CERTIFIED',
+    historical_inventory: 'NOT_CERTIFIED_AS_CURRENT', business_resume_allowed: false };
   if (isFaultTakeover(intent.transaction.confirmation)) return { protocol: 'FAULT_CONTROL_ONLY_V1', historical_workspace: 'NOT_CERTIFIED', historical_sources: 'NOT_CERTIFIED', historical_inventory: 'NOT_CERTIFIED', business_resume_allowed: false };
   return isControlOnly(intent.transaction.confirmation) ? { protocol: 'CONTROL_ONLY_V1', historical_workspace: 'NOT_CERTIFIED', business_resume_allowed: false } : { protocol: 'AUTHORITY_RECOVERY_V1', historical_transition: 'NOT_CERTIFIED' };
 }
@@ -331,7 +357,9 @@ function forward(intent, options, paths) {
     options.fault?.(`after-write-${index}`);
   }
   dependencies(intent, options);
-  const workspace = { ...tx.observation.workspace, ...readGitWorkspaceBaseline(options.sourceRoot, tx.observation.workspace.required_untracked.map(item => item.path_ref), tx.observation.workspace.inflight_scope ?? null) };
+  const required = authorityRequiredFiles(tx);
+  const workspace = { ...tx.observation.workspace, required_untracked: required,
+    ...readGitWorkspaceBaseline(options.sourceRoot, required.map(item => item.path_ref), tx.observation.workspace.inflight_scope ?? null) };
   const draft = completionDraft(intent, workspace);
   if (committed) assert(equal(committed, { ...draft, seal_sequence: committed.seal_sequence, previous_seal_digest: committed.previous_seal_digest, seal_digest: sealDigest({ ...draft, seal_sequence: committed.seal_sequence, previous_seal_digest: committed.previous_seal_digest }) }), 'committed recovery differs from frozen transaction');
   options.fault?.('before-seal');
@@ -489,7 +517,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const [mode, configPath] = process.argv.slice(2);
     assert(['inspect', 'commit', 'recover', 'rollback', 'post-commit'].includes(mode) && configPath, 'usage: node Recover-CommanderAuthority.mjs inspect|commit|recover|rollback|post-commit <receiver-config.json>');
     const options = JSON.parse(fs.readFileSync(configPath, 'utf8')), base = path.dirname(path.resolve(configPath));
-    for (const name of ['sourceRoot', 'externalControlPlaneRoot', 'sealDirectory', 'workflowRoot', 'manifestPath']) if (options[name]) options[name] = path.resolve(base, options[name]);
+    for (const name of ['sourceRoot', 'externalControlPlaneRoot', 'sealDirectory', 'workflowRoot', 'manifestPath', 'transactionWorkflowRoot']) if (options[name]) options[name] = path.resolve(base, options[name]);
     if (mode === 'inspect') { const plan = planAuthorityRecovery(options); console.log(JSON.stringify({ status: 'RECOVERY_PLAN_READY', generation: plan.transaction.observation.generation + 1, ...completionScope({ transaction: plan.transaction }), writes: 0 })); }
     else if (mode === 'post-commit') console.log(JSON.stringify(readCompletedAuthority(options), null, 2));
     else {

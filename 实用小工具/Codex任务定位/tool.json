@@ -7,7 +7,7 @@
   "summaryEn": "Find local session candidates by explicit project and name; verify identity through the host.",
   "kind": "package",
   "version": "0.1.0",
-  "packageRevision": 1,
+  "packageRevision": 2,
   "files": [
     "实用小工具/Codex任务定位/README.md",
     "实用小工具/Codex任务定位/README.en.md"

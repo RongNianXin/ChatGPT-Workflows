@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { findCodexThreads, normalizeProjectPath } from './Find-CodexThread.mjs';
 
+const [python, ...extraArguments] = process.argv.slice(2);
+if (extraArguments.length || python === '') throw new Error('Expected at most one Python executable.');
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.codex-manual-cache/thread-locator-tests');
 fs.mkdirSync(root, { recursive: true });
 const directory = fs.mkdtempSync(path.join(root, 'case-'));
@@ -23,7 +26,7 @@ db.close();
 const hashes = () => Object.fromEntries(fs.readdirSync(directory).map(name => [name, crypto.createHash('sha256').update(fs.readFileSync(path.join(directory, name))).digest('hex')]));
 try {
   const before = hashes();
-  const lookup = name => findCodexThreads({ databasePath, projectRoot: 'c:/<PROJECT_ROOT>/project/', name });
+  const lookup = name => findCodexThreads({ databasePath, projectRoot: 'c:/<PROJECT_ROOT>/project/', name, python });
   assert.equal(lookup('Paper specialist').matches[0].id, 'one');
   assert.equal(lookup('Paper specialist').status, 'CANDIDATE');
   assert.equal(lookup('Legacy name').matches[0].id, 'legacy');

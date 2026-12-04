@@ -7,10 +7,15 @@ param(
     # Full remains the default for CI and callers that have not opted into selection.
     [ValidateSet('Full', 'Auto')][string]$Mode = 'Full',
     # Report selection only; this does not run or certify any checks.
-    [switch]$PlanOnly
+    [switch]$PlanOnly,
+    # Run the full-suite prerequisites without starting the remaining checks.
+    [switch]$PreflightOnly,
+    # Use an existing interpreter for the synthetic thread locator check.
+    [string]$PythonExecutable
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PlanOnly -and $PreflightOnly) { throw 'Choose either -PlanOnly or -PreflightOnly.' }
 # Node emits UTF-8 even when a headless Windows host starts with another code page.
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $repositoryScriptRoot = $PSScriptRoot
@@ -78,9 +83,6 @@ function Test-SessionDeskBrowserRegressions {
     }
     Write-Host 'Browser regression: PASS (rendering and synthetic service)'
 }
-
-# Fail before expensive suites when the requested browser dependency is absent.
-if ($IncludeBrowserTests) { Test-SessionDeskBrowserRegressions -PreflightOnly }
 
 $additionalCheckFiles = @(
     foreach ($path in $AdditionalPaths) {
@@ -473,7 +475,7 @@ function Test-CommanderDurableWorkflowContract {
     $coreRules = Get-Content -LiteralPath (Join-Path $repoRoot ($ruleRoot + '02-总指挥核心规则.md')) -Raw -Encoding utf8
     # Documentary routing and legacy entry checks; no live model or Git synchronization is exercised.
     $contracts += @(
-        @{ Path = ($ruleRoot + '01-操作者操作手册.md'); Required = @('4H 和 4I 的区别', '场景 4I：按需安全汇合双方成果', '场景 1I：交接失败时如何处理', '交接失败时如何处理｜按故障分流', '异常恢复复制提示词', '不要新建第三个总指挥', '不要求我填写置信度或机器字段', '材料修复、候选通过或允许停旧都不等于正式交接完成', '<a id="场景-2d本地与远端长期分叉后的安全同步"></a>', '不因本提示词自动 Fetch', 'PR 合并后是否又追加提交', '可删除本地引用', '本地分支、远端分支、stash、worktree 分开列项', '本地实际仓库为准') },
+        @{ Path = ($ruleRoot + '01-操作者操作手册.md'); Required = @('4H 和 4I 的区别', '场景 4I：按需安全汇合双方成果', '场景 1I：交接失败时如何处理', '交接失败时如何处理｜先发给接收窗口', '诊断与续接提示词', '材料补正提示词', '不要另建第三个总指挥窗口', '不要求我判断置信度或填写机器字段', '不得把材料修复、候选通过或允许停旧报告为正式交接完成', '<a id="场景-2d本地与远端长期分叉后的安全同步"></a>', '不因本提示词自动 Fetch', 'PR 合并后是否又追加提交', '可删除本地引用', '本地分支、远端分支、stash、worktree 分开列项', '本地实际仓库为准') },
         @{ Path = ($ruleRoot + '02-总指挥核心规则.md'); Required = @('发布与同步的共用只读路由', '同 HEAD 不代表工作区相同', '不按文件时间裁定', '远端新提交已包含于本地', '队友未推送成果不可见时标未知', '只有远端有效增量，本地无待汇合增量', '双方有变化但当前暂不汇合', '不预选Merge', '不因通用路由自动Fetch', '回退到操作手册场景 1I', '<a id="场景-2d长期双边分叉的安全汇合"></a>', '不另建第二套发布卡', '原目标仅同步本地时按该目标收口', '唯一日常主工作区', '实际修改目录、分支/HEAD', '`branch --merged` 只证明提交祖先关系', 'PR 后是否追加提交', '删除本地分支、远端分支、stash 和 worktree 是四个独立动作') },
         @{ Path = 'AGENTS.md'; Required = @('## 唯一日常主工作区', '普通文件修改授权不自动包含这些动作', '日常主工作区是否仍在并对齐默认分支', '长期任务是否完成与当前回合是否仍在运行必须分开判断', '回合间空闲点', '独立的最小事件契约', '不得与来信拼成同一个《任务契约》', '实际跨任务发送工具', '不得写成已回执') },
         @{ Path = ($ruleRoot + '09-自动化授权与风险分级.md'); Required = @('不属于普通“修改本地项目”授权', '回归默认分支方式和保留条件', '普通“清理旧分支”只授权生成候选清单', '跨任务成果、授权与写入租约分流', '没有租约”不得伪装成“缺少用户授权') },
@@ -1434,6 +1436,52 @@ function Test-TroubleshootingKnowledgeBase {
     Write-Host "Troubleshooting knowledge base: PASS ($($cases.Count) cases)"
 }
 
+function Invoke-TimedRepositoryCheck {
+    param([string]$Name, [scriptblock]$Check)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $result = 'FAIL'
+    Write-Host "Validation start: $Name"
+    try {
+        & $Check
+        $result = 'PASS'
+    }
+    finally {
+        Write-Host ("Validation timing: {0}; {1}; {2} ms" -f $Name, $result, $timer.ElapsedMilliseconds)
+    }
+}
+
+function Test-FullRepositoryPreflight {
+    $gitRoot = & git -c "safe.directory=$repoRoot" -C $repoRoot rev-parse --show-toplevel
+    if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($gitRoot) -ne [IO.Path]::GetFullPath($repoRoot)) {
+        throw '完整预检无法核对实际仓库根。请使用 Git 识别的真实物理路径，避免 SUBST 等路径别名。'
+    }
+    foreach ($relativePath in @('.codex-manual-cache/validation-scope-tests',
+        '.codex-manual-cache/thread-locator-tests', '.planning/sessiondesk-startup-preflight')) {
+        $fixturePath = Join-Path $repoRoot $relativePath
+        foreach ($directory in @((Split-Path -Parent $fixturePath), $fixturePath)) {
+            $item = Get-Item -LiteralPath $directory -Force -ErrorAction SilentlyContinue
+            if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+                throw "夹具管理目录不是普通目录：$relativePath"
+            }
+        }
+        & git -c "safe.directory=$repoRoot" -C $repoRoot check-ignore --quiet -- ($fixturePath + [IO.Path]::DirectorySeparatorChar)
+        if ($LASTEXITCODE -ne 0) { throw "Git 无法确认绝对夹具路径的忽略边界：$relativePath。请核对实际仓库根和本地忽略规则。" }
+    }
+    Invoke-TimedRepositoryCheck 'thread locator' {
+        $locatorArgs = @((Join-Path $repositoryScriptRoot 'Test-Find-CodexThread.mjs'))
+        if ($PythonExecutable) { $locatorArgs += $PythonExecutable }
+        & node @locatorArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw '本机任务名称定位只读回归失败。若默认 python 是占位程序，请通过 -PythonExecutable 指定可运行且带 SQLite 的 Python。'
+        }
+    }
+    Invoke-TimedRepositoryCheck 'archive launcher' { Test-ArchiveRepairLauncher }
+    Invoke-TimedRepositoryCheck 'SessionDesk startup' {
+        & (Join-Path $repositoryScriptRoot 'Test-SessionDeskStartup.ps1')
+        if (-not $?) { throw 'SessionDesk 启动夹具失败。请核对真实候选路径和测试诊断。' }
+    }
+}
+
 $validationSelection = @{ profile = 'Full'; reason = 'Explicit/default full validation' }
 $selectionArgs = @((Join-Path $PSScriptRoot 'Inspect-RepositoryValidationScope.mjs'))
 if ($AdditionalPaths.Count) { $selectionArgs += '--additional-files' }
@@ -1441,13 +1489,15 @@ $selectionText = & node @selectionArgs
 if ($LASTEXITCODE -ne 0) { throw '无法判定验证范围；未执行验收。' }
 $observedSelection = $selectionText | ConvertFrom-Json
 if ($observedSelection.profile -eq 'Blocked') { throw $observedSelection.reason }
-if ($Mode -eq 'Auto' -and -not $IncludeBrowserTests) {
+if ($Mode -eq 'Auto' -and -not $IncludeBrowserTests -and -not $PreflightOnly) {
     $validationSelection = $observedSelection
 }
 if ($PlanOnly) {
     $validationSelection | ConvertTo-Json -Depth 5
     return
 }
+# Fail before expensive suites when the requested browser dependency is absent.
+if ($IncludeBrowserTests) { Test-SessionDeskBrowserRegressions -PreflightOnly }
 Write-Host ("Validation profile: {0}; {1}" -f $validationSelection.profile, $validationSelection.reason)
 if ($validationSelection.profile -eq 'Navigation') {
     Test-RepositoryPathPortability
@@ -1475,6 +1525,13 @@ if ($validationSelection.profile -eq 'Navigation') {
     return
 }
 
+Test-FullRepositoryPreflight
+if ($PreflightOnly) {
+    Write-Host 'Repository prerequisites: PASS (preflight only; remaining validation not run)'
+    $global:LASTEXITCODE = 0
+    return
+}
+
 Test-RepositoryPathPortability
 Test-MarkdownFiles
 Test-BilingualReadmes
@@ -1484,7 +1541,6 @@ if ($LASTEXITCODE -ne 0) { throw '仓库验证范围选择与失败回退检查�
 & node (Join-Path $PSScriptRoot 'Test-SyntheticTestRuntime.mjs')
 if ($LASTEXITCODE -ne 0) { throw '合成测试隔离、等待时限和路径反例失败。' }
 & (Join-Path $PSScriptRoot 'Test-SessionRecordShape.ps1')
-& (Join-Path $PSScriptRoot 'Test-SessionDeskStartup.ps1')
 & (Join-Path $PSScriptRoot 'Test-SessionDeskQueryLifecycle.ps1')
 if ($LASTEXITCODE -ne 0) { throw '会话查询退出与清理回归失败。' }
 & (Join-Path $PSScriptRoot 'Test-SessionDeskOrder.ps1')
@@ -1519,20 +1575,32 @@ if ($LASTEXITCODE -ne 0) { throw '压缩恢复提醒离线输入输出检查失�
 if ($LASTEXITCODE -ne 0) { throw '成果连续性虚构检查失败。' }
 & node (Join-Path $PSScriptRoot 'Test-HandoffSeal.mjs')
 if ($LASTEXITCODE -ne 0) { throw '交接封条链合成检查失败。' }
-& node (Join-Path $PSScriptRoot 'Test-Takeover-Handoff.mjs')
-if ($LASTEXITCODE -ne 0) { throw '接收方直接接管与中断恢复检查失败。' }
-& node (Join-Path $PSScriptRoot 'Test-Recover-CommanderAuthority.mjs')
-if ($LASTEXITCODE -ne 0) { throw '中央登记脱链异常恢复检查失败。' }
-& node (Join-Path $PSScriptRoot 'Test-Receiver-State-Adoption.mjs')
-if ($LASTEXITCODE -ne 0) { throw '接收方状态自动采用检查失败。' }
+Invoke-TimedRepositoryCheck 'direct handoff' {
+    & node (Join-Path $PSScriptRoot 'Test-Takeover-Handoff.mjs')
+    if ($LASTEXITCODE -ne 0) { throw '接收方直接接管与中断恢复检查失败。' }
+}
+Invoke-TimedRepositoryCheck 'authority recovery' {
+    & node (Join-Path $PSScriptRoot 'Test-Recover-CommanderAuthority.mjs')
+    if ($LASTEXITCODE -ne 0) { throw '中央登记脱链异常恢复检查失败。' }
+}
+Invoke-TimedRepositoryCheck 'receiver adoption' {
+    & node (Join-Path $PSScriptRoot 'Test-Receiver-State-Adoption.mjs')
+    if ($LASTEXITCODE -ne 0) { throw '接收方状态自动采用检查失败。' }
+}
 & node (Join-Path $PSScriptRoot 'Test-FaultCommanderTakeover.mjs')
 if ($LASTEXITCODE -ne 0) { throw '无移交材料时的有限接任回归失败。' }
+& node (Join-Path $PSScriptRoot 'Test-HandoffRecoveryRoutes.mjs')
+if ($LASTEXITCODE -ne 0) { throw '停旧材料、普通撤回与规则采用重建回归失败。' }
 & node (Join-Path $PSScriptRoot 'Test-ControlIdentity.mjs')
 if ($LASTEXITCODE -ne 0) { throw '交接控制面身份一致性检查失败。' }
-& node (Join-Path $PSScriptRoot 'Test-Prepare-Handoff.mjs')
-if ($LASTEXITCODE -ne 0) { throw '正式交接附件原子生成检查失败。' }
-& node (Join-Path $PSScriptRoot 'Test-Verify-Handoff-Candidate.mjs')
-if ($LASTEXITCODE -ne 0) { throw '候选材料与停旧前轮换准备组合检查失败。' }
+Invoke-TimedRepositoryCheck 'handoff preparation' {
+    & node (Join-Path $PSScriptRoot 'Test-Prepare-Handoff.mjs')
+    if ($LASTEXITCODE -ne 0) { throw '正式交接附件原子生成检查失败。' }
+}
+Invoke-TimedRepositoryCheck 'candidate verification' {
+    & node (Join-Path $PSScriptRoot 'Test-Verify-Handoff-Candidate.mjs')
+    if ($LASTEXITCODE -ne 0) { throw '候选材料与停旧前轮换准备组合检查失败。' }
+}
 & node (Join-Path $PSScriptRoot 'Test-HandoffWorkspaceScope.mjs')
 if ($LASTEXITCODE -ne 0) { throw '在途专项与交接工作区范围检查失败。' }
 & node (Join-Path $PSScriptRoot 'Test-Mark-Handoff-Delivered.mjs')
@@ -1541,8 +1609,6 @@ if ($LASTEXITCODE -ne 0) { throw '交接附件交付闭环检查失败。' }
 if ($LASTEXITCODE -ne 0) { throw '工作流刷新契约检查失败。' }
 & node (Join-Path $PSScriptRoot 'Test-Inspect-RuleRefresh.mjs')
 if ($LASTEXITCODE -ne 0) { throw '已保存本地规则刷新合成检查失败。' }
-& node (Join-Path $PSScriptRoot 'Test-Find-CodexThread.mjs')
-if ($LASTEXITCODE -ne 0) { throw '本机任务名称定位只读回归失败。' }
 & node (Join-Path $PSScriptRoot 'Test-Inspect-QuotaProtection.mjs')
 if ($LASTEXITCODE -ne 0) { throw '额度保护方向、累计与重置回归失败。' }
 & node (Join-Path $PSScriptRoot 'Test-Inspect-PrReviewPayload.mjs')
@@ -1558,7 +1624,6 @@ Test-PipelineStepDeckTemplate
 Test-PipelineStepDeckEnhancementTool
 Test-LocalProfilePrivacyBoundary
 Test-ExplicitAttachmentBoundary
-Test-ArchiveRepairLauncher
 Test-TroubleshootingKnowledgeBase
 if ($IncludeBrowserTests) {
     Test-SessionDeskBrowserRegressions

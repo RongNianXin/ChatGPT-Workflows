@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { inspectTracking } from './Inspect-WorkspaceTracking.mjs';
 
 export const SCOPED_WORKSPACE_ALGORITHM = 'git-scoped-index-worktree-sha256-v2';
 export const FULL_WORKSPACE_ALGORITHM = 'git-diff-index-untracked-sha256-v2';
@@ -123,10 +124,20 @@ export function collectScopedWorkspaceBaseline(sourceRoot, requiredRefs, scope, 
   const errors = validateInflightScope(scope, { requiredRefs });
   if (errors.length) throw new Error(errors.join('; '));
   const root = fs.realpathSync(sourceRoot);
+  const admit = () => {
+    const result = inspectTracking({ projectRoot: root });
+    if (result.result !== 'PASS' || !result.complete) throw new Error(`workspace Git admission blocked: ${result.error?.code ?? result.result}`);
+    if (result.observation_scope.unobserved_gitlinks.length) throw new Error('workspace Git admission blocked: INCOMPLETE_GIT_SCOPE');
+  };
+  admit();
   for (const item of scope.excluded_roots) safePhysicalPath(root, item.path_ref, { directory: true });
   const excluded = ref => !['agents.md', '.gitignore', '.gitattributes', '.gitmodules', 'ai状态索引.md', '当前进度视图.md', '中央工作项清单.md'].includes(key(path.posix.basename(ref))) && scope.excluded_roots.some(item => ref.startsWith(item.path_ref + '/'));
   const run = args => {
-    const result = spawnSync('git', ['-C', root, ...args], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, windowsHide: true });
+    if (['status', 'diff'].includes(args[0])) admit();
+    const result = spawnSync('git', ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+      '-c', 'core.untrackedCache=false', '-c', 'status.submoduleSummary=false', '-C', root, ...args],
+    { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 30000, shell: false,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' }, windowsHide: true });
     if (result.status !== 0) throw new Error(`cannot read scoped Git evidence: ${args[0]}`);
     return result.stdout;
   };
@@ -181,6 +192,7 @@ export function collectScopedWorkspaceBaseline(sourceRoot, requiredRefs, scope, 
     inflight_scope: structuredClone(scope),
     worktree_fingerprint: { algorithm: SCOPED_WORKSPACE_ALGORITHM, tracked_diff_sha256: hash(Buffer.from(JSON.stringify(worktree))), untracked_digest: hash(Buffer.from(JSON.stringify(strictUntracked))), index_sha256: hash(Buffer.from(JSON.stringify(protectedIndex))) }
   };
+  admit();
   return includeEvidence ? { baseline, evidence: { worktree, strictUntracked, protectedIndex, statuses } } : baseline;
 }
 

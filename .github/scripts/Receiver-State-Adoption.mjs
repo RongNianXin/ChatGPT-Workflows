@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { byteDigest, withControlLock, writeAtomic, writeJournal } from './HandoffControl.mjs';
+import { byteDigest, controlPaths, withControlLock, writeAtomic, writeJournal } from './HandoffControl.mjs';
 import { appendSeal, canonicalJson, observeControlIdentity, readChain, verifyChain } from './HandoffSeal.mjs';
 import { readGitWorkspaceBaseline, verifyRuleManifest, verifyWorkspaceBaseline } from './Prepare-Handoff.mjs';
 import { anchorMatches, isCentralEntryAlias, planSourceName, projectionEvidence, readReceiverProjection, receiverProjectionTargets } from './Receiver-Readiness.mjs';
@@ -157,7 +157,9 @@ export function deriveReceiverAdoption(options, latest, controlPlan = []) {
   const configuredRoot = options.receiverStateRoot
     || (options.receiverConfigPath ? path.dirname(path.resolve(options.receiverConfigPath)) : path.join(sourceRoot, '.codex-private', 'receiver-state-adoption'));
   // A new event never reuses the preceding receiver's committed journal.
-  const directory = path.resolve(configuredRoot, `event-${latest.seal_digest}`);
+  const attempt = controlPlan.length ? null : readAdoptionAttempt(latest, options);
+  const directory = attempt ? physicalTarget(sourceRoot, attempt.active_directory)
+    : path.resolve(configuredRoot, `event-${latest.seal_digest}`);
   assert(inside(sourceRoot, directory), 'receiver adoption directory must stay inside source root');
   const directoryRef = path.relative(sourceRoot, directory).replaceAll('\\', '/');
   assert(safeRef(directoryRef), 'receiver adoption directory must be a safe relative path');
@@ -188,8 +190,77 @@ function normalizedRef(value) {
 }
 
 function defaultAssertionSources(latest) {
-  return ['status_index', 'central_work_items', 'current_view', 'task_contract', 'task_plan', 'progress']
-    .filter(name => !['progress', 'task_plan', 'task_contract'].includes(name) || latest.sources?.[name]);
+  return ['status_index', 'central_work_items', 'current_view',
+    ...['task_contract', 'task_plan', 'progress', 'receiver_task_plan'].filter(name => latest.sources?.[name])];
+}
+
+function attemptFile(baseline, options) {
+  const file = `${controlPaths(baseline, options).index}.receiver-adoption.${baseline.seal_digest}.json`;
+  if (fs.existsSync(file)) assert(fs.lstatSync(file).isFile() && !fs.lstatSync(file).isSymbolicLink(), 'adoption attempt registry must be an ordinary file');
+  if (inside(options.sourceRoot, file)) {
+    const relative = path.relative(options.sourceRoot, file).replaceAll('\\', '/');
+    const ignored = gitStatus(options.sourceRoot, ['check-ignore', '--quiet', '--', relative]);
+    const tracked = gitStatus(options.sourceRoot, ['ls-files', '--', relative]);
+    assert(ignored.status === 0 && tracked.status === 0 && !tracked.stdout.trim(),
+      'adoption attempt registry must be ignored and untracked');
+  }
+  return file;
+}
+const attemptDigest = value => byteDigest(Buffer.from(canonicalJson(Object.fromEntries(
+  Object.entries(value).filter(([key]) => key !== 'state_digest')))));
+function readAdoptionAttempt(baseline, options) {
+  const file = attemptFile(baseline, options);
+  if (!fs.existsSync(file)) return null;
+  const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert(value.record_type === 'receiver-adoption-attempts' && value.protocol_version === 1 &&
+    value.state_digest === attemptDigest(value) &&
+    value.event_id === baseline.event_id && value.completed_seal_digest === baseline.seal_digest &&
+    value.generation === baseline.generation && value.writer_id === baseline.writer_id &&
+    value.platform_task_id === options.recipient.platformTaskId &&
+    value.project_key === options.recipient.projectKey && safeRef(value.active_directory) &&
+    Array.isArray(value.retired) && value.retired.every(item => safeRef(item.directory) &&
+      safeRef(item.next_directory) && safeRef(item.receipt_ref) && HEX_RE.test(item.receipt_sha256) && HEX_RE.test(item.journal_sha256)),
+  'adoption attempt registry binding or digest changed');
+  return value;
+}
+function assertActiveAttempt(baseline, options, config) {
+  const attempt = readAdoptionAttempt(baseline, options);
+  assert(!attempt || normalizedRef(attempt.active_directory) === normalizedRef(config.adoption.directory),
+    'ADOPTION_ATTEMPT_RETIRED: use the active adoption attempt; an old or alternate directory cannot resume');
+  return attempt;
+}
+function writeAdoptionAttempt(baseline, options, value) {
+  value.state_digest = attemptDigest(value);
+  writeJournal(attemptFile(baseline, options), value);
+}
+function registerAdoptionAttempt(baseline, options, config) {
+  const existing = assertActiveAttempt(baseline, options, config);
+  if (existing) return existing;
+  const value = { record_type: 'receiver-adoption-attempts', protocol_version: 1,
+    event_id: baseline.event_id, completed_seal_digest: baseline.seal_digest,
+    generation: baseline.generation, writer_id: baseline.writer_id,
+    platform_task_id: options.recipient.platformTaskId, project_key: options.recipient.projectKey,
+    active_directory: config.adoption.directory, retired: [] };
+  writeAdoptionAttempt(baseline, options, value);
+  return value;
+}
+
+export function receiverAdoptionFailure(error) {
+  const message = error.message;
+  if (/ADOPTION_REBUILD_PENDING|ADOPTION_REBUILD_JOURNAL_MISSING/.test(message)) {
+    return { status: 'BLOCKED', retryable: false, retry_mode: 'RESUME_RECORDED_REBUILD',
+      error: message, next: '沿原rebuild及退役凭证续接，必要时恢复其中冻结的新日志；不初始化另一份采用、不重复转权。' };
+  }
+  if (/current rule loading|rule loading or baseline changed|independent current rule/i.test(message)) {
+    return { status: 'BLOCKED', retryable: false, retry_mode: 'CONTROLLED_REBUILD_REQUIRED',
+      error: message, next: '保留已完成控制权；核旧采用目标已回退且没有采用完成封条，独立加载当前规则后运行受控rebuild，再续同一转权事件，不重复提交控制权。' };
+  }
+  const transient = /interrupt|EAGAIN|EBUSY|EMFILE|ENFILE|ETIMEDOUT/.test(message);
+  return { status: 'BLOCKED', retryable: transient,
+    retry_mode: transient ? 'SAME_ATTEMPT_AFTER_DEPENDENCY_REPAIR' : 'EVIDENCE_RECHECK_REQUIRED',
+    error: message, next: transient
+      ? '保留已完成控制权与冻结采用配置；排除中断原因后续同一采用尝试，不重复提交控制权。'
+      : '保留控制权、采用日志和现场，先核具体证据或依赖；已退役尝试不得恢复，有采用封条时只结算原日志，不另建采用。' };
 }
 
 function currentAdoptionRules(options, baseline, adoptedAt) {
@@ -273,7 +344,7 @@ function assertTargetNotControlFile(targetConfig, latest, options, sealDirectory
       if (fs.existsSync(sourcePath) && fs.realpathSync(sourcePath) === target) {
         const allowedProjection = ['task_plan', 'progress', 'central_work_items', 'current_view'].includes(kind)
           && (sourceName === name || isCentralEntryAlias(targetConfig, name, latest))
-          && ['task_contract', 'task_plan', 'progress', 'central_work_items', 'current_view', 'central_entry'].includes(name);
+          && ['task_contract', 'task_plan', 'receiver_task_plan', 'progress', 'central_work_items', 'current_view', 'central_entry'].includes(name);
         if (!allowedProjection) throw new Error(`adoption target aliases a protected source: ${ref}`);
       }
     }
@@ -479,6 +550,7 @@ function writePlan(plan, options, fault) {
 }
 
 function rollbackPlan(plan, options) {
+  let writes = 0;
   for (const item of [...plan].reverse()) {
     const file = planTarget(item, options, true);
     const actual = fs.existsSync(file) ? byteDigest(fs.readFileSync(file)) : null;
@@ -488,7 +560,9 @@ function rollbackPlan(plan, options) {
     }
     if (item.before === null) fs.unlinkSync(file);
     else writeAtomic(file, Buffer.from(item.before, 'base64'));
+    writes++;
   }
+  return writes;
 }
 
 function updateWorkspace(latest, plan, options) {
@@ -571,7 +645,7 @@ function lockPath(directory) {
 function readJournal(file) {
   if (!fs.existsSync(file)) return null;
   const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert(value.record_type === ADOPTION_RECORD_TYPE && ['PREPARED', 'TARGETS_WRITTEN', 'ATTESTATION_PENDING', 'COMMITTED', 'ROLLBACK_BLOCKED'].includes(value.status), 'invalid adoption journal');
+  assert(value.record_type === ADOPTION_RECORD_TYPE && ['PREPARED', 'TARGETS_WRITTEN', 'ATTESTATION_PENDING', 'COMMITTED', 'ROLLBACK_BLOCKED', 'SUPERSEDED'].includes(value.status), 'invalid adoption journal');
   assert([1, 2, 3].includes(value.protocol_version), 'unsupported adoption journal protocol');
   assert(value.protocol_version === 3 || (!value.record?.authority_rule_baseline && !value.record?.rule_loading),
     'legacy adoption journal cannot certify independent current rule loading');
@@ -597,6 +671,8 @@ function verifyCommittedJournal(journal, options) {
   const latest = history.records.at(-1);
   const baseline = latest.handoff_phase === 'CURRENT_ATTESTATION' ? history.records.at(-2) : latest;
   assert(baseline, 'committed adoption baseline is missing');
+  assertActiveAttempt(baseline, options, config);
+  assertRebuildJournal(journal, baseline, options, config);
   assert(baseline.seal_digest === options.adoption.expected_completed_seal_digest && baseline.event_id === options.adoption.expected_event_id, 'committed adoption predecessor mismatch');
   assert(journal.record?.project_key === options.recipient.projectKey &&
     journal.record?.writer_id === options.recipient.writerId &&
@@ -660,6 +736,216 @@ export function readCommittedReceiverAdoption(options) {
   return { ...result, writes: 0, readback: true };
 }
 
+function preparedAdoptionJournal(baseline, options, config, record, plan) {
+  return { record_type: ADOPTION_RECORD_TYPE, protocol_version: 3, status: 'PREPARED',
+    event_id: config.adoption.expected_event_id,
+    completed_seal_digest: config.adoption.expected_completed_seal_digest,
+    adopted_at: record.adopted_at,
+    target_config_digest: byteDigest(Buffer.from(canonicalJson(config.all))), record, plan,
+    workspace_projection: captureTransactionWorkspace(baseline, projectionPlan(plan), { ...options, workspaceAmendment: undefined }),
+    attestation_event_id: `${config.adoption.expected_event_id}:receiver-adoption`, attested_seal_digest: null };
+}
+const retirementDigest = value => byteDigest(Buffer.from(canonicalJson(Object.fromEntries(
+  Object.entries(value).filter(([key]) => key !== 'rebuild_digest')))));
+function readRetirementReceipt(file) {
+  const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert(value.record_type === 'receiver-adoption-retirement' && value.rebuild_digest === retirementDigest(value) &&
+    HEX_RE.test(value.previous_journal_sha256) && safeRef(value.previous_directory) &&
+    safeRef(value.previous_journal_archive) && safeRef(value.next_adoption?.directory),
+  'adoption retirement receipt changed');
+  return value;
+}
+function writeEvidence(file, bytes) {
+  if (fs.existsSync(file)) {
+    assert(fs.lstatSync(file).isFile() && !fs.lstatSync(file).isSymbolicLink() &&
+      fs.readFileSync(file).equals(bytes), 'immutable adoption evidence conflict');
+    return 0;
+  }
+  writeAtomic(file, bytes);
+  return 1;
+}
+function assertRebuildJournal(journal, baseline, options, config) {
+  const attempt = assertActiveAttempt(baseline, options, config);
+  const predecessor = attempt?.retired.find(item => item.next_directory === config.adoption.directory);
+  if (!predecessor) {
+    assert(!journal?.rebuild_from, 'adoption rebuild has no registered retirement');
+    return;
+  }
+  const receiptFile = resolveTarget(options.sourceRoot, predecessor.receipt_ref);
+  assert(byteDigest(fs.readFileSync(receiptFile)) === predecessor.receipt_sha256, 'adoption retirement evidence digest changed');
+  const receipt = readRetirementReceipt(receiptFile);
+  assert(byteDigest(fs.readFileSync(resolveTarget(options.sourceRoot, receipt.previous_journal_archive))) === receipt.previous_journal_sha256,
+    'adoption retired journal archive changed');
+  assert(receipt.completed_seal_digest === baseline.seal_digest &&
+    receipt.event_id === baseline.event_id && receipt.next_adoption.directory === config.adoption.directory,
+  'adoption retirement belongs to another completed event');
+  assert(journal,
+    'ADOPTION_REBUILD_JOURNAL_MISSING: resume the recorded rebuild to restore its exact frozen journal');
+  for (const field of ['event_id', 'completed_seal_digest', 'adopted_at', 'target_config_digest',
+    'record', 'plan', 'workspace_projection', 'rebuild_from']) {
+    assert(canonicalJson(journal?.[field]) === canonicalJson(receipt.next_journal[field]),
+      `adoption rebuilt journal changed frozen ${field}`);
+  }
+}
+
+// This retires an interrupted adoption attempt, never the completed transfer.
+// The canonical control lock serializes every old/new directory and CAS check.
+export function rebuildReceiverAdoption(options) {
+  const config = targetConfig(options), expected = options.adoptionRebuild?.expected_journal_sha256;
+  assert(HEX_RE.test(expected ?? ''), 'adoption rebuild requires the exact previous journal sha256');
+  const sourceRoot = fs.realpathSync(options.sourceRoot);
+  options = { ...options, sourceRoot };
+  const oldDirectory = physicalTarget(sourceRoot, config.adoption.directory);
+  assertIgnoredPrivateDirectory(sourceRoot, oldDirectory);
+  assert(fs.existsSync(journalPath(oldDirectory)), 'adoption rebuild previous journal is missing');
+  const initial = readChain(options.sealDirectory), anchor = initial.records.at(-1);
+  assert(anchor && !initial.errors.length, 'adoption rebuild history is invalid');
+  return withControlLock(anchor, options, () => withAdoptionLock(oldDirectory, () => {
+    const history = readChain(options.sealDirectory);
+    const baseline = history.records.find(item => item.seal_digest === config.adoption.expected_completed_seal_digest);
+    assert(!history.errors.length && baseline?.event_id === config.adoption.expected_event_id &&
+      ['TAKEOVER_COMPLETED', 'AUTHORITY_RECOVERY_COMPLETED'].includes(baseline.handoff_phase) &&
+      baseline.switch_status === 'COMPLETED', 'adoption rebuild completed authority is missing');
+    const identity = observeControlIdentity(history.records.at(-1), options);
+    assert(identity.status === 'PASS' && identity.identity.writer_id === options.recipient.writerId &&
+      identity.identity.platform_task_id === options.recipient.platformTaskId &&
+      identity.identity.generation === baseline.generation, 'adoption rebuild receiver identity changed');
+    const archiveRef = `${normalizedRef(config.adoption.directory)}/receiver-state-adoption.${expected}.before.json`;
+    const receiptRef = `${normalizedRef(config.adoption.directory)}/receiver-adoption-retirement.${expected}.json`;
+    const archiveFile = physicalTarget(sourceRoot, archiveRef), receiptFile = physicalTarget(sourceRoot, receiptRef);
+    const receipt = fs.existsSync(receiptFile) ? readRetirementReceipt(receiptFile) : null;
+    const currentBytes = fs.readFileSync(journalPath(oldDirectory)), current = readJournal(journalPath(oldDirectory));
+    const oldBytes = current.status === 'SUPERSEDED'
+      ? fs.readFileSync(resolveTarget(sourceRoot, archiveRef)) : currentBytes;
+    assert(byteDigest(oldBytes) === expected, 'adoption rebuild previous journal changed');
+    const old = JSON.parse(oldBytes);
+    assert(['PREPARED', 'TARGETS_WRITTEN', 'ATTESTATION_PENDING'].includes(old.status),
+      'adoption rebuild requires an uncommitted, recoverable previous attempt');
+    const oldAttempt = readAdoptionAttempt(baseline, options);
+    const finished = receipt && oldAttempt?.active_directory === receipt.next_adoption.directory &&
+      oldAttempt.retired.some(item => item.journal_sha256 === expected && item.receipt_ref === receiptRef &&
+        item.receipt_sha256 === byteDigest(fs.readFileSync(receiptFile)));
+    const resultFor = value => ({ status: 'REBUILD_READY', adoption: value.next_adoption,
+      previous_journal_archive: value.previous_journal_archive, retirement_receipt: receiptRef,
+      generation: baseline.generation, authority_transfers: 0 });
+    if (finished) {
+      const nextOptions = { ...options, adoption: receipt.next_adoption };
+      const nextConfig = targetConfig(nextOptions);
+      const nextDirectory = physicalTarget(sourceRoot, receipt.next_adoption.directory);
+      assertIgnoredPrivateDirectory(sourceRoot, nextDirectory);
+      return withAdoptionLock(nextDirectory, () => {
+        const nextFile = journalPath(nextDirectory), journal = readJournal(nextFile);
+        if (journal) {
+          assertRebuildJournal(journal, baseline, nextOptions, nextConfig);
+          return { ...resultFor(receipt), writes: 0 };
+        }
+        assert(history.records.at(-1).seal_digest === baseline.seal_digest,
+          'ADOPTION_ALREADY_ATTESTED: a missing committed journal cannot be reset to prepared');
+        const frozen = receipt.next_journal;
+        assertRebuildJournal(frozen, baseline, nextOptions, nextConfig);
+        validateAdoptionPlan(frozen.plan, baseline, nextOptions, nextConfig, frozen.record, baseline);
+        assertRecordRules(frozen.record, baseline, nextOptions);
+        verifyTransactionWorkspace({ plan: projectionPlan(frozen.plan),
+          workspace_projection: frozen.workspace_projection }, baseline,
+        { ...nextOptions, workspaceAmendment: undefined });
+        assertPlanState(frozen.plan, nextOptions);
+        const writes = writeEvidence(nextFile, Buffer.from(`${JSON.stringify(frozen, null, 2)}\n`));
+        return { ...resultFor(receipt), writes };
+      });
+    }
+    assertActiveAttempt(baseline, options, config);
+    assert(history.records.at(-1).seal_digest === baseline.seal_digest &&
+      !history.records.some(item => item.event_id === `${baseline.event_id}:receiver-adoption`),
+    'ADOPTION_ALREADY_ATTESTED: repair the original journal; a committed adoption cannot be rebuilt');
+    assert(old.event_id === baseline.event_id && old.completed_seal_digest === baseline.seal_digest &&
+      old.target_config_digest === byteDigest(Buffer.from(canonicalJson(config.all))) &&
+      old.record?.project_key === options.recipient.projectKey && old.record?.writer_id === baseline.writer_id &&
+      old.record?.platform_task_id === options.recipient.platformTaskId &&
+      old.record?.generation === baseline.generation && old.record?.event_id === baseline.event_id &&
+      old.record?.receiver_loading_record === config.loading.path_ref &&
+      canonicalJson(old.record?.authority_rule_baseline ?? old.record?.rule_baseline) === canonicalJson(baseline.rule_baseline) &&
+      canonicalJson(old.record?.restrictions) === canonicalJson(baseline.restrictions ?? []),
+    'adoption rebuild frozen identity, configuration or authority baseline changed');
+    validateAdoptionPlan(old.plan, baseline, options, config, old.record, baseline);
+    assert(old.workspace_projection?.version === 2, 'adoption rebuild requires the frozen workspace proof');
+    verifyTransactionWorkspace({ plan: projectionPlan(old.plan), workspace_projection: old.workspace_projection },
+      baseline, { ...options, workspaceAmendment: undefined });
+    const adoptedAt = receipt?.next_journal.adopted_at ?? new Date().toISOString();
+    const rules = currentAdoptionRules(options, baseline, adoptedAt);
+    assert(canonicalJson(rules.rule_baseline) !== canonicalJson(old.record.rule_baseline),
+      'adoption rebuild is only for changed independently loaded current rules');
+    const nextRef = options.adoptionRebuild.next_directory ??
+      `${path.posix.dirname(normalizedRef(config.adoption.directory))}/attempt-${expected}`;
+    assert(safeRef(nextRef), 'adoption rebuild next directory must be a safe relative path');
+    const nextDirectory = physicalTarget(sourceRoot, nextRef);
+    assert(!inside(oldDirectory, nextDirectory) && !inside(nextDirectory, oldDirectory),
+      'adoption rebuild requires separate non-nested directories');
+    assertIgnoredPrivateDirectory(sourceRoot, nextDirectory);
+    if (fs.existsSync(nextDirectory)) assert(fs.lstatSync(nextDirectory).isDirectory(),
+      'adoption rebuild destination must be a directory');
+    return withAdoptionLock(nextDirectory, () => {
+      const nextFile = journalPath(nextDirectory);
+      const allowedNames = new Set([path.basename(lockPath(nextDirectory))]);
+      if (receipt && fs.existsSync(nextFile)) {
+        assert(fs.readFileSync(nextFile).equals(Buffer.from(`${JSON.stringify(receipt.next_journal, null, 2)}\n`)),
+          'adoption rebuild destination journal conflicts with its frozen retirement');
+        allowedNames.add(path.basename(nextFile));
+      }
+      assert(fs.readdirSync(nextDirectory).every(name => allowedNames.has(name)),
+        'adoption rebuild destination is occupied; the old attempt remains active');
+      let writes = rollbackPlan(old.plan, options);
+      for (const item of old.plan) {
+        const file = planTarget(item, options, true);
+        assert((fs.existsSync(file) ? byteDigest(fs.readFileSync(file)) : null) === item.before_sha256,
+          'adoption rebuild requires every old target restored to before bytes');
+      }
+      const sourceErrors = checkSourceAlignment(baseline, options, defaultAssertionSources(baseline));
+      assert(!sourceErrors.length, sourceErrors.join('; '));
+      const workspaceErrors = verifyWorkspaceBaseline(sourceRoot, baseline.workspace, baseline.sources,
+        { externalControlPlaneRoot: options.externalControlPlaneRoot });
+      assert(!workspaceErrors.length, `adoption rebuild workspace drift: ${workspaceErrors.join('; ')}`);
+      const nextAdoption = { ...config.adoption, directory: nextRef,
+        loading_record: { path_ref: `${nextRef}/loading-record.json`, create_if_missing: true } };
+      const nextOptions = { ...options, adoption: nextAdoption }, nextConfig = targetConfig(nextOptions);
+      const record = { project_key: options.recipient.projectKey, generation: baseline.generation,
+        writer_id: baseline.writer_id, platform_task_id: options.recipient.platformTaskId, ...rules,
+        event_id: baseline.event_id, adopted_at: adoptedAt, receiver_loading_record: nextConfig.loading.path_ref,
+        restrictions: baseline.restrictions ?? [] };
+      const plan = targetPlan(baseline, nextOptions, nextConfig, record);
+      const nextJournal = preparedAdoptionJournal(baseline, nextOptions, nextConfig, record, plan);
+      nextJournal.rebuild_from = { previous_directory: config.adoption.directory, previous_journal_sha256: expected };
+      const proposed = { record_type: 'receiver-adoption-retirement', protocol_version: 1,
+        event_id: baseline.event_id, completed_seal_digest: baseline.seal_digest,
+        previous_directory: config.adoption.directory, previous_journal_sha256: expected,
+        previous_journal_archive: archiveRef, next_adoption: nextAdoption, next_journal: nextJournal,
+        rebuilt_at: adoptedAt, rebuild_digest: '' };
+      proposed.rebuild_digest = retirementDigest(proposed);
+      assert(!receipt || canonicalJson(receipt) === canonicalJson(proposed), 'adoption rebuild frozen retirement configuration changed');
+      const retired = { ...old, status: 'SUPERSEDED',
+        superseded_by: { receipt_ref: receiptRef, receipt_sha256: byteDigest(Buffer.from(`${JSON.stringify(proposed, null, 2)}\n`)),
+          directory: nextRef } };
+      assert(current.status !== 'SUPERSEDED' || canonicalJson(current) === canonicalJson(retired),
+        'adoption retired journal changed');
+      const attempt = registerAdoptionAttempt(baseline, options, config);
+      if (!oldAttempt) writes++;
+      writes += writeEvidence(archiveFile, oldBytes);
+      writes += writeEvidence(receiptFile, Buffer.from(`${JSON.stringify(proposed, null, 2)}\n`));
+      options.fault?.('after-rebuild-archive');
+      if (current.status !== 'SUPERSEDED') { writeJournal(journalPath(oldDirectory), retired); writes++; }
+      options.fault?.('after-rebuild-retirement');
+      writes += writeEvidence(journalPath(nextDirectory), Buffer.from(`${JSON.stringify(nextJournal, null, 2)}\n`));
+      options.fault?.('after-rebuild-new-journal');
+      attempt.active_directory = nextRef;
+      attempt.retired.push({ directory: config.adoption.directory, next_directory: nextRef,
+        journal_sha256: expected, receipt_ref: receiptRef, receipt_sha256: byteDigest(fs.readFileSync(receiptFile)) });
+      writeAdoptionAttempt(baseline, options, attempt);
+      writes++;
+      options.fault?.('after-rebuild-activation');
+      return { ...resultFor(proposed), writes };
+    });
+  }));
+}
+
 export function adoptReceiverState(options) {
   const config = targetConfig(options);
   const sourceRoot = fs.realpathSync(options.sourceRoot);
@@ -671,9 +957,6 @@ export function adoptReceiverState(options) {
   const initialHistory = readChain(options.sealDirectory);
   assert(!initialHistory.errors.length && initialHistory.records.length, `adoption seal history invalid: ${initialHistory.errors.join('; ')}`);
   return withControlLock(initialHistory.records.at(-1), options, () => withAdoptionLock(directory, () => {
-    const existing = readJournal(journalFile);
-    if (existing?.status === 'COMMITTED') return { ...verifyCommittedJournal(existing, options), writes: 0 };
-    if (existing?.status === 'ROLLBACK_BLOCKED') throw new Error('ADOPTION_ROLLBACK_BLOCKED: inspect the adoption journal before retrying');
     const history = readChain(options.sealDirectory);
     assert(!history.errors.length && history.records.length, `adoption seal history invalid: ${history.errors.join('; ')}`);
     const latest = history.records.at(-1);
@@ -681,6 +964,18 @@ export function adoptReceiverState(options) {
     assert(baseline && baseline.event_id === config.adoption.expected_event_id &&
       ['TAKEOVER_COMPLETED', 'AUTHORITY_RECOVERY_COMPLETED'].includes(baseline.handoff_phase) &&
       baseline.switch_status === 'COMPLETED', 'adoption completed baseline is missing');
+    assertActiveAttempt(baseline, options, config);
+    const existing = readJournal(journalFile);
+    if (existing?.status === 'SUPERSEDED') throw new Error('ADOPTION_ATTEMPT_RETIRED: finish the recorded rebuild; this attempt is superseded');
+    assertRebuildJournal(existing, baseline, options, config);
+    if (existing && existing.status !== 'COMMITTED') {
+      const receipt = path.join(directory,
+        `receiver-adoption-retirement.${byteDigest(fs.readFileSync(journalFile))}.json`);
+      assert(!fs.existsSync(receipt),
+        'ADOPTION_REBUILD_PENDING: resume the frozen retirement before retrying either adoption attempt');
+    }
+    if (existing?.status === 'COMMITTED') return { ...verifyCommittedJournal(existing, options), writes: 0 };
+    if (existing?.status === 'ROLLBACK_BLOCKED') throw new Error('ADOPTION_ROLLBACK_BLOCKED: inspect the adoption journal before retrying');
     assert(latest.seal_digest === baseline.seal_digest ||
       (latest.handoff_phase === 'CURRENT_ATTESTATION' && latest.event_id === `${baseline.event_id}:receiver-adoption` &&
        latest.previous_seal_digest === baseline.seal_digest), 'adoption cannot replay a historical receiver over newer authority');
@@ -739,22 +1034,12 @@ export function adoptReceiverState(options) {
       assert(!sourceErrors.length, sourceErrors.join('; '));
     }
     if (!existing) {
-      const prepared = {
-        record_type: ADOPTION_RECORD_TYPE,
-        protocol_version: 3,
-        status: 'PREPARED',
-        event_id: config.adoption.expected_event_id,
-        completed_seal_digest: config.adoption.expected_completed_seal_digest,
-        adopted_at: adoptedAt,
-        target_config_digest: byteDigest(Buffer.from(canonicalJson(config.all))),
-        record,
-        plan,
-        workspace_projection: captureTransactionWorkspace(baseline, projectionPlan(plan), adoptionWorkspaceOptions),
-        attestation_event_id: `${config.adoption.expected_event_id}:receiver-adoption`,
-        attested_seal_digest: null
-      };
+      registerAdoptionAttempt(baseline, options, config);
+      options.fault?.('after-adoption-attempt-registration');
+      const prepared = preparedAdoptionJournal(baseline, options, config, record, plan);
       writeJournal(journalFile, prepared);
     }
+    else registerAdoptionAttempt(baseline, options, config);
     if (existing?.status === 'ATTESTATION_PENDING') {
       const pendingHistory = readChain(options.sealDirectory);
       const appended = pendingHistory.records.find(record => record.event_id === existing.attestation_event_id);
@@ -822,12 +1107,13 @@ export function adoptReceiverState(options) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   try {
-    const configPath = process.argv[2];
-    assert(configPath, 'usage: node Receiver-State-Adoption.mjs <receiver-config.json>');
+    const rebuild = process.argv[2] === 'rebuild';
+    const configPath = process.argv[rebuild ? 3 : 2];
+    assert(configPath, 'usage: node Receiver-State-Adoption.mjs [rebuild] <receiver-config.json>');
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     const base = path.dirname(path.resolve(configPath));
     for (const name of ['sourceRoot', 'externalControlPlaneRoot', 'sealDirectory', 'workflowRoot', 'manifestPath']) if (config[name]) config[name] = path.resolve(base, config[name]);
-    console.log(JSON.stringify(adoptReceiverState(config), null, 2));
+    console.log(JSON.stringify((rebuild ? rebuildReceiverAdoption : adoptReceiverState)(config), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
