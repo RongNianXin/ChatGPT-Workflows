@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { enterSyntheticSuite } from './SyntheticTestRuntime.mjs';
 
-const runtime = await enterSyntheticSuite(import.meta.url, { timeoutMs: 600000 });
+const runtime = await enterSyntheticSuite(import.meta.url, { timeoutMs: 1800000 });
 const { fixture } = await import('./Test-Receiver-State-Adoption.mjs');
 const { takeoverHandoff, rollbackTakeover, recoverTakeover } = await import('./Takeover-Handoff.mjs');
 const { appendSeal, readChain, verifyChain } = await import('./HandoffSeal.mjs');

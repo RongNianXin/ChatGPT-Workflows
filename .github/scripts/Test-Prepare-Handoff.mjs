@@ -14,7 +14,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'prepare-handoff-'));
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const workflowRoot = path.resolve(scriptDir, '..', '..');
 const sourceRoot = path.join(temp, '项目 来源');
-const outputRoot = path.join(temp, '交付 输出');
+const outputRoot = path.join(sourceRoot, 'handoff');
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const stamp = '2026-09-21T02:00:00.000Z';
 const LONG_STATUS_PATH = `状态/${'长目录'.repeat(30)}/${'嵌套'.repeat(30)}/索引.md`;
@@ -140,7 +140,7 @@ function prepareCase(number, eventId) {
   fs.mkdirSync(caseRoot, { recursive: true });
   const draftPath = path.join(caseRoot, 'draft.json');
   const configPath = path.join(caseRoot, 'config.json');
-  const finalPath = path.join(outputRoot, `sample-project-commander-handoff-20260921-final-${number}.md`);
+  const finalPath = path.join(outputRoot, `sample-project-commander-handoff-20260921020000-final-${number}.md`);
   const receiptPath = path.join(outputRoot, `receipt-${number}.json`);
   const draft = makeDraft(eventId);
   const statusPath = path.resolve(sourceRoot, draft.sources.status_index.path_ref);
@@ -170,7 +170,7 @@ function prepareCase(number, eventId) {
 try {
   fs.mkdirSync(sourceRoot, { recursive: true });
   spawnSync('git', ['init', '--quiet', '--initial-branch=main', sourceRoot], { stdio: 'inherit' });
-  fs.writeFileSync(path.join(sourceRoot, '.gitignore'), `.handoff-private/\n${LONG_STATUS_PATH}\n${LONG_STATUS_PATH}.handoff-control.lock\n${LONG_STATUS_PATH}.handoff-transaction.json\n${LONG_STATUS_PATH}.*.tmp\n${LONG_STATUS_PATH}.handoff-transaction.json.*.tmp\n`, 'utf8');
+  fs.writeFileSync(path.join(sourceRoot, '.gitignore'), `/handoff/\n.handoff-private/\n${LONG_STATUS_PATH}\n${LONG_STATUS_PATH}.handoff-control.lock\n${LONG_STATUS_PATH}.handoff-transaction.json\n${LONG_STATUS_PATH}.*.tmp\n${LONG_STATUS_PATH}.handoff-transaction.json.*.tmp\n`, 'utf8');
   for (const args of [
     ['add', '--', '.gitignore'],
     ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', 'commit', '--quiet', '-m', 'synthetic fixture'],
@@ -254,7 +254,9 @@ try {
     assert.ok(LONG_STATUS_PATH.length > 150);
     assert.equal(sha256(fs.readFileSync(first.finalPath)), firstResult.receipt.snapshot_sha256);
     assert.doesNotMatch(fs.readFileSync(first.finalPath, 'utf8'), /{{[A-Z_]+}}/);
-    assert.ok(fs.readFileSync(first.finalPath, 'utf8').includes(firstResult.receipt.verification.command));
+    const snapshot = fs.readFileSync(first.finalPath, 'utf8');
+    assert.ok(snapshot.includes(firstResult.receipt.verification.command));
+    for (const field of ['完整项目名称：synthetic', '任务角色：总指挥', '任务名称：sample-project', '移交者平台任务 ID：00000000-0000-4000-8000-000000000001', '生成时间（UTC）：2026-09-21T02:00:00Z']) assert.ok(snapshot.includes(field), field);
   });
 
   const staleVerification = prepareCase(15, 'formal-event-15');
@@ -292,7 +294,7 @@ try {
   nextDraft.sources.central_work_items.digest = sha256(fs.readFileSync(progressPath));
   nextDraft.workspace = { ...nextDraft.workspace, ...readGitWorkspaceBaseline(sourceRoot) };
   lifecycleConfig.draft_path = path.join(path.dirname(lifecycle.configPath), 'next-draft.json');
-  lifecycleConfig.final_output_path = path.join(outputRoot, 'sample-project-commander-handoff-20260921-final-91.md');
+  lifecycleConfig.final_output_path = path.join(outputRoot, 'sample-project-commander-handoff-20260921020000-final-91.md');
   lifecycleConfig.receipt_output_path = path.join(outputRoot, 'receipt-91.json');
   lifecycleConfig.expected_previous_digest = firstLifecycle.receipt.seal_digest;
   lifecycleConfig.preflight_only = true;
@@ -342,7 +344,7 @@ try {
   });
   check('private storage failure is caught by preflight and formal generation before seals', () => {
     const ignored = fs.readFileSync(path.join(sourceRoot, '.gitignore'));
-    fs.writeFileSync(path.join(sourceRoot, '.gitignore'), '.handoff-private/\n');
+    fs.writeFileSync(path.join(sourceRoot, '.gitignore'), '/handoff/\n.handoff-private/\n');
     try {
       assert.throws(() => prepareFormalHandoff(preflight.configPath), /CONTROL_STORAGE/);
       const formalConfig = { ...preflightConfig, preflight_only: false };
@@ -530,9 +532,9 @@ try {
 
   const repositoryOutput = prepareCase(4, 'formal-event-4');
   const repositoryOutputConfig = readJsonForTest(repositoryOutput.configPath);
-  repositoryOutputConfig.final_output_path = path.join(sourceRoot, 'sample-project-commander-handoff-20260921-final-4.md');
+  repositoryOutputConfig.final_output_path = path.join(sourceRoot, 'sample-project-commander-handoff-20260921020000-final-4.md');
   writeJson(repositoryOutput.configPath, repositoryOutputConfig);
-  check('formal artifacts cannot be written into either repository', () => assert.throws(() => prepareFormalHandoff(repositoryOutput.configPath), /stored outside/));
+  check('formal artifacts cannot be written into either repository', () => assert.throws(() => prepareFormalHandoff(repositoryOutput.configPath), /inside project-root/));
 
   const visibleSeal = prepareCase(5, 'formal-event-5');
   const visibleSealConfig = readJsonForTest(visibleSeal.configPath);

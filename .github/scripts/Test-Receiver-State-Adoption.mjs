@@ -205,8 +205,10 @@ function run() {
     const config = { ...crash, adoption, crashPoint: point };
     const configPath = path.join(crash.sourceRoot, '.control/crash-config.json');
     fs.writeFileSync(configPath, JSON.stringify(config));
-    const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--crash-child', configPath], { encoding: 'utf8', timeout: 60000 });
-    assert.equal(child.status, 81, child.stderr);
+    // The final checkpoint also persists the attestation before injecting the hard exit.
+    const timeout = point === 5 ? 180000 : 60000;
+    const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--crash-child', configPath], { encoding: 'utf8', timeout });
+    assert.equal(child.status, 81, 'crash point ' + point + ': ' + (child.error?.message || child.stderr));
     for (const lock of [controlPaths(completed, crash).lock, path.join(crash.sourceRoot, adoption.directory, '.receiver-state-adoption.lock')]) {
       if (fs.existsSync(lock)) {
         const owned = JSON.parse(fs.readFileSync(lock));

@@ -1,0 +1,161 @@
+[
+  {
+    "id": "tracked-workspace",
+    "names": [
+      "preflight refuses a tracked private index before recommending stop",
+      "tracked central entry completes without treating its own writes as drift",
+      "untracked central entry completes and records its new content baseline",
+      "same-count staging OID changes cannot hide behind unchanged worktree",
+      "immutable intent rejects forged workspace controlDiffs before any writes",
+      "immutable intent rejects forged workspace index before any writes",
+      "immutable intent rejects forged workspace controlModes before any writes",
+      "immutable intent rejects forged workspace remove before any writes",
+      "scoped tracked control entry preserves the original independent activity boundary",
+      "repair binds the V2 index in both live and frozen validation",
+      "repair keeps synthetic legacy evidence on its original algorithm"
+    ]
+  },
+  {
+    "id": "tracked-recovery",
+    "names": [
+      "tracked entry recovers interruption at after-journal",
+      "tracked entry recovers interruption at after-write-3",
+      "tracked entry recovers interruption at before-seal",
+      "tracked entry recovers interruption at after-seal",
+      "tracked entry rollback preserves unrelated drift and exact originals",
+      "unfinished journal fences legacy prepare and append",
+      "changed recovery plan cannot change required preserved evidence",
+      "damaged intent_digest is rejected before recovery changes central bytes",
+      "damaged intent_path is rejected before recovery changes central bytes"
+    ]
+  },
+  {
+    "id": "completed-identity",
+    "names": [
+      "one receiving call completes without a separately delivered ticket",
+      "same event retry is idempotent",
+      "new CURRENT retires preparation fields without inheriting loading or business authority",
+      "new CURRENT links the complete source-owned fields and queue in history",
+      "all four transactional CURRENT targets keep one semantic identity",
+      "Chinese identity aliases and old next owner cannot survive as current after takeover",
+      "repair renders a shared central path once with one navigation marker",
+      "supported English identity declarations follow the new canonical identity",
+      "redundant identity in static enablement is refused before any intent or central write",
+      "v4 restrictions and HIGH confidence reject misleading dependency claims",
+      "a second candidate cannot replay the grant",
+      "v5 replaces the actual Chinese platform-task alias with a normalized current field"
+    ]
+  },
+  {
+    "id": "journal-compatibility",
+    "names": [
+      "repair preserves frozen version5 bytes and version6 through version9 golden bytes",
+      "unversioned historical PREPARED journal recovers and COMPLETED retry stays idempotent",
+      "unversioned historical partial journal rolls back exact bytes and keeps stopped state",
+      "frozen version4 journal recovers unchanged and completed retry is idempotent",
+      "frozen version4 partial journal rolls back unchanged without restarting dispatch",
+      "repair blocks inconsistent frozen version4 identity before writes but keeps rollback available",
+      "changed CURRENT renderer version 1 is rejected before writes",
+      "changed CURRENT renderer version 2 is rejected before writes",
+      "changed CURRENT renderer version 3 is rejected before writes",
+      "changed CURRENT renderer version 4 is rejected before writes",
+      "changed CURRENT renderer version 5 is rejected before writes",
+      "changed CURRENT renderer version 0 is rejected before writes",
+      "changed CURRENT renderer version 6 is rejected before writes",
+      "changed CURRENT renderer version 7 is rejected before writes",
+      "changed CURRENT renderer version 8 is rejected before writes",
+      "changed CURRENT renderer version \"2\" is rejected before writes",
+      "changed CURRENT renderer version null is rejected before writes",
+      "repair rejects downgrading an alias-bearing version9 plan to version3",
+      "v4 material permits a later distinct takeover and completed journal replacement",
+      "existing mismatched legacy intent is not silently consumed",
+      "matching legacy intent keeps its original bytes and is consumed once"
+    ]
+  },
+  {
+    "id": "authorization-and-locks",
+    "names": [
+      "direct append binds the new CURRENT platform",
+      "direct append binds the new CURRENT project",
+      "attachment instructions cannot authorize takeover",
+      "unstopped writer is rejected",
+      "wrong project is rejected",
+      "wrong recipient platform is rejected",
+      "missing original confirmation pointer is rejected",
+      "old permission is not inherited",
+      "external control plane completes in the authorized root",
+      "missing external root is input required, not damaged provenance",
+      "unignored private journal is refused before any intent or central write",
+      "already tracked private control storage is refused",
+      "new and legacy entry points share the authoritative control lock",
+      "different seal directories targeting one CURRENT resolve one lock",
+      "held authoritative lock rejects a real receiving process with EEXIST and zero writes",
+      "a deliberately late receiver is rejected without changing the completed winner"
+    ]
+  },
+  {
+    "id": "interruption-and-availability",
+    "names": [
+      "interruption at after-journal is recoverable and never exposes ACTIVE",
+      "interruption at after-write-0 is recoverable and never exposes ACTIVE",
+      "interruption at after-write-1 is recoverable and never exposes ACTIVE",
+      "interruption at after-write-2 is recoverable and never exposes ACTIVE",
+      "interruption at after-write-3 is recoverable and never exposes ACTIVE",
+      "interruption at before-seal is recoverable and never exposes ACTIVE",
+      "interruption at after-seal is recoverable and never exposes ACTIVE",
+      "rule drift cannot retain the old ready authorization",
+      "optional remote outage completes v4 with an explicit restriction",
+      "required remote outage blocks only that dependent takeover"
+    ]
+  },
+  {
+    "id": "rollback-and-drift",
+    "names": [
+      "recovery rejects third-party bytes without overwriting them",
+      "workspace drift after a partial write permits exact rollback without dispatch",
+      "rollback preserves all files if any control target has third-party bytes",
+      "completion seal forbids rollback",
+      "source drift before prepare is rejected",
+      "candidate source drift cannot be reused after material preparation",
+      "post-takeover source drift preserves completed event without reviving old writer",
+      "required workspace change is preserved and blocks takeover",
+      "repair rollback preserves deliberate deletions and rejects changed repair grant",
+      "repair immutable anchor rejects journal amendment tampering",
+      "repair detects index or workspace drift after journal"
+    ]
+  },
+  {
+    "id": "amendment-grants",
+    "names": [
+      "receiving repair bridges exact tracked and required-untracked deletions without old-writer seals",
+      "repair receiver adoption resumes from the completed baseline after interruption",
+      "repair rejects tampered version",
+      "repair rejects tampered previous_seal_digest",
+      "repair rejects tampered recipient_writer_id",
+      "repair rejects tampered recipient_platform_id",
+      "repair rejects tampered scope",
+      "repair refuses an extra deletion or unrelated file change",
+      "repair refuses removed original reappearing and path traversal"
+    ]
+  },
+  {
+    "id": "amendment-recovery",
+    "names": [
+      "repair recovers interruption at after-journal",
+      "repair recovers interruption at after-write-3",
+      "repair recovers interruption at after-seal"
+    ]
+  },
+  {
+    "id": "manifest-amendments",
+    "names": [
+      "repair bridges maintenance and rule manifest into the new completion baseline",
+      "repair rejects unapproved manifest version",
+      "repair rejects unapproved manifest entry",
+      "repair rejects maintenance or manifest changes after proof creation",
+      "repair permits exact rollback after live manifest becomes missing",
+      "repair permits exact rollback after live manifest becomes invalid",
+      "repair permits exact rollback after live manifest becomes advanced"
+    ]
+  }
+]

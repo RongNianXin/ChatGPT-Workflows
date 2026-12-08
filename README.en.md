@@ -36,6 +36,10 @@ Let scripts handle fixed checks so AI does less repetitive work, while preservin
 > [!TIP]
 > **Maintenance status: active.** New workflows, troubleshooting notes, and local tools are added after verification. See the [changelog](CHANGELOG.md) and commit history for the actual record.
 
+## Latest update · 2026-12-07
+
+When you request a cross-check, the main agent and reviewer form their own judgments before comparing evidence. When a task needs your permissions or materials, the agent checks the full sequence of steps and groups the necessary requests. [Change details](CHANGELOG.md)
+
 ## Start here
 
 | If you want to... | Open... |
@@ -163,4 +167,4 @@ Released under the [MIT License](LICENSE).
 
 This project acknowledges the [LINUX DO](https://linux.do/) community and supports sincere, friendly knowledge sharing and exchange.
 
-<!-- README-SOURCE-SHA256: 8fddddc1640abc6cf397295c0dfb4e917f5663f148d1b5422b7890121a146c74 -->
+<!-- README-SOURCE-SHA256: 9d11a9e37ebd711a722f6810dd7b566a272a6b29e7fe7397317ba70062d033b3 -->

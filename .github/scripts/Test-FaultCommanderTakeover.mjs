@@ -61,9 +61,9 @@ for (const change of [
 }
 const extra = structuredClone(f.observation);
 extra.sources.unapproved = { ...extra.sources.progress };
-assert.throws(() => planAuthorityRecovery({ ...f, observation: extra }), /only add/);
+assert.throws(() => planAuthorityRecovery({ ...f, observation: extra }), /fault takeover source set is outside the permitted projections/);
 const missing = structuredClone(f.observation); delete missing.sources.progress;
-assert.throws(() => planAuthorityRecovery({ ...f, observation: missing }), /only add/);
+assert.throws(() => planAuthorityRecovery({ ...f, observation: missing }), /fault takeover source set is outside the permitted projections/);
 const before = readChain(f.sealDirectory).records.length;
 function independentFaultFixture() {
   const independent = faultFixture(), planRef = '.control/receiver-plan.md';

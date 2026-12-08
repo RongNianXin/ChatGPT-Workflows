@@ -11,8 +11,15 @@ import { takeoverHandoff, recoverTakeover, rollbackTakeover, renderCurrent } fro
 import { controlPaths, withControlLock, withControlTransaction } from './HandoffControl.mjs';
 import { verifyHandoffCandidate } from './Verify-Handoff-Candidate.mjs';
 import { createWorkspaceAmendment, validateWorkspaceAmendment } from './HandoffWorkspaceAmendment.mjs';
-import { enterSyntheticSuite } from './SyntheticTestRuntime.mjs';
-const synthetic = await enterSyntheticSuite(import.meta.url, { timeoutMs: 1200000 });
+import { enterSyntheticSuite, runTimedCase } from './SyntheticTestRuntime.mjs';
+import { groups } from './HandoffTestGroups.mjs';
+const args = process.argv.slice(2);
+const listing = args.includes('--list-cases');
+const grouped = args.includes('--group');
+const group = grouped ? groups.find(item => item.id === args[1]) : null;
+if (grouped) assert.ok(args.length === 2 && args[0] === '--group' && group, 'invalid handoff group');
+if (listing) assert.equal(args.length, 1);
+const synthetic = await enterSyntheticSuite(import.meta.url, { timeoutMs: grouped ? 3600000 : 1200000 });
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const cache = path.join(root, '.codex-manual-cache');
@@ -85,15 +92,19 @@ function fixture(external = false, overrides = {}, englishDeclarations = false, 
   const confirmation = { protocol_version: 1, origin: 'CURRENT_OPERATOR_MESSAGE', evidence_ref: 'synthetic-direct-confirmation', confirmed_at: new Date().toISOString(), project_key: 'SYNTHETIC', previous_seal_digest: material.seal_digest, old_generation: 1, old_writer_id: 'SYNTHETIC-OLD', old_writer_status: 'STOPPED_DISPATCH', recipient_writer_id: recipient.writerId, recipient_platform_id: recipient.platformTaskId, scope: 'HANDOFF_PREPARE_COMMIT_ONLY', transfer_confirmed: true };
   return { sourceRoot, externalControlPlaneRoot, sealDirectory, workflowRoot, manifestPath: localManifest ? path.join(sourceRoot, localManifestRef) : manifestPath, recipient, confirmation, eventId: 'synthetic-takeover', material, git };
 }
+const versionsOnly = process.argv.includes('--versions-only');
 let passed = 0;
 const resumeAt = process.argv.indexOf('--from-check');
 const resumeName = resumeAt < 0 ? null : process.argv[resumeAt + 1];
 assert.ok(resumeAt < 0 || resumeName, 'missing --from-check name');
 let resumeReached = resumeAt < 0;
-function check(name, fn) {
+function check(name, fn, versionCase = false) {
+  if (listing) { console.log('CASE: ' + name); return; }
+  if (group && !group.names.includes(name)) return;
+  if (versionsOnly && !versionCase) return;
   if (!resumeReached) { if (name !== resumeName) return; resumeReached = true; }
   if (process.argv.includes('--repair-only') && !/repair/i.test(name)) return;
-  fn(); passed++; console.log(`PASS: ${name}`);
+  runTimedCase(name, fn); passed++; console.log(`PASS: ${name}`);
 }
 
 check('repair preserves frozen version5 bytes and version6 through version9 golden bytes', () => {
@@ -113,7 +124,7 @@ check('repair preserves frozen version5 bytes and version6 through version9 gold
   }
 });
 
-const one = fixture();
+const one = listing || versionsOnly || (group && !group.names.includes('one receiving call completes without a separately delivered ticket')) ? undefined : fixture();
 check('preflight refuses a tracked private index before recommending stop', () => {
   const f = fixture(false, {}, false, '', 'index');
   const result = verifyHandoffCandidate(f);
@@ -361,14 +372,56 @@ check('repair blocks inconsistent frozen version4 identity before writes but kee
   for (const item of journal.plan) assert.equal(hash(fs.readFileSync(path.join(f.sourceRoot, item.path_ref))), item.before_sha256);
   assert.equal(rollbackTakeover(f).status, 'ROLLED_BACK_STOPPED');
 });
-for (const version of [1, 2, 3, 4, 5, 0, 6, 7, 8, '2', null]) check(`changed CURRENT renderer version ${version} is rejected before writes`, () => {
-  const f = fixture(); assert.throws(() => takeoverHandoff({ ...f, fault: stage => { if (stage === 'after-journal') throw new Error('interrupt'); } }));
-  const journalPath = controlPaths(f.material, f).journal, journal = JSON.parse(fs.readFileSync(journalPath));
-  assert.equal(journal.current_render_version, 9); journal.current_render_version = version;
-  fs.writeFileSync(journalPath, JSON.stringify(journal));
-  assert.throws(() => recoverTakeover(f), /render version|target bytes changed/);
-  for (const item of journal.plan) assert.equal(hash(fs.readFileSync(path.join(f.sourceRoot, item.path_ref))), item.before_sha256);
-});
+// Each rejection starts from the same interrupted transaction, including its Git files.
+function treeDigest(root) {
+  const digest = crypto.createHash('sha256');
+  function visit(relative) {
+    for (const name of fs.readdirSync(path.join(root, relative)).sort()) {
+      const ref = path.join(relative, name), file = path.join(root, ref);
+      const stat = fs.lstatSync(file);
+      assert.ok(stat.isFile() || stat.isDirectory(), 'unexpected fixture entry: ' + ref);
+      digest.update(JSON.stringify([ref, stat.isDirectory() ? null : hash(fs.readFileSync(file))]));
+      if (stat.isDirectory()) visit(ref);
+    }
+  }
+  visit('');
+  return digest.digest('hex');
+}
+
+let versionTemplate;
+const completedVersionCopies = new Map();
+for (const version of [1, 2, 3, 4, 5, 0, 6, 7, 8, '2', null]) {
+  check(`changed CURRENT renderer version ${JSON.stringify(version)} is rejected before writes`, () => {
+    if (!versionTemplate) {
+      const f = fixture();
+      assert.throws(() => takeoverHandoff({ ...f, fault: stage => {
+        if (stage === 'after-journal') throw new Error('interrupt');
+      } }), /interrupt/);
+      const base = path.dirname(f.sourceRoot);
+      // The git closure targets the template; copies must never inherit it.
+      const { git, ...options } = f;
+      versionTemplate = { base, options, digest: treeDigest(base) };
+    }
+    const { base, options, digest } = versionTemplate;
+    const copy = path.join(temp, 'version-' + completedVersionCopies.size);
+    fs.cpSync(base, copy, { recursive: true, force: false, errorOnExist: true });
+    assert.equal(treeDigest(copy), digest, 'copy must begin at the pristine baseline');
+    const f = { ...structuredClone(options), sourceRoot: path.join(copy, 'source'), sealDirectory: path.join(copy, 'seals') };
+    const journalPath = controlPaths(f.material, f).journal;
+    const journal = JSON.parse(fs.readFileSync(journalPath));
+    assert.equal(journal.current_render_version, 9);
+    journal.current_render_version = version;
+    fs.writeFileSync(journalPath, JSON.stringify(journal));
+    assert.throws(() => recoverTakeover(f), /render version|target bytes changed/);
+    for (const item of journal.plan) assert.equal(hash(fs.readFileSync(path.join(f.sourceRoot, item.path_ref))), item.before_sha256);
+
+    assert.equal(treeDigest(base), digest, 'template changed');
+    for (const [dir, expected] of completedVersionCopies) {
+      assert.equal(treeDigest(dir), expected, 'another case changed an earlier copy');
+    }
+    completedVersionCopies.set(copy, treeDigest(copy));
+  }, true);
+}
 check('repair rejects downgrading an alias-bearing version9 plan to version3', () => {
   const f = fixture(false, {}, false, '当前平台任务：UNKNOWN\n');
   assert.throws(() => takeoverHandoff({ ...f, fault: point => { if (point === 'after-journal') throw new Error('interrupt'); } }));
@@ -688,6 +741,7 @@ for (const invalid of ['missing', 'invalid', 'advanced']) {
     assert.equal(fs.existsSync(path.join(f.sourceRoot, '.github/scripts/synthetic-repair.mjs')), true);
   });
 }
+const competitionNames = ["held authoritative lock rejects a real receiving process with EEXIST and zero writes","a deliberately late receiver is rejected without changing the completed winner"];
 async function compete() {
   const f = fixture(), second = path.join(path.dirname(f.sealDirectory), 'second-chain');
   appendSeal(second, { ...f.material }, f);
@@ -713,7 +767,7 @@ async function compete() {
     assert.equal(readChain(f.sealDirectory).records.length, 1);
     assert.equal(readChain(second).records.length, 1);
   });
-  passed++; console.log('PASS: held authoritative lock rejects a real receiving process with EEXIST and zero writes');
+  passed++; console.log('PASS: ' + competitionNames[0]);
   const winner = await synthetic.runNode([entry, 'commit', firstConfig], { cwd: root, timeoutMs: 60000 });
   assert.equal(winner.error, null, winner.error);
   assert.equal(winner.status, 0, winner.stderr);
@@ -733,8 +787,9 @@ async function compete() {
   assert.equal(identity.generation, 2); assert.equal(identity.writer_id, first.recipient.writerId);
   assert.equal(identity.platform_task_id, first.recipient.platformTaskId);
   assert.equal(readChain(second).records.length, 1);
-  passed++; console.log('PASS: a deliberately late receiver is rejected without changing the completed winner');
+  passed++; console.log('PASS: ' + competitionNames[1]);
 }
 assert.ok(resumeReached, 'unknown --from-check name');
-if (!process.argv.includes('--repair-only')) await compete();
+if (listing) { for (const name of competitionNames) console.log('CASE: ' + name); }
+else if (!versionsOnly && !args.includes('--repair-only') && (!group || group.names.includes(competitionNames[0]))) await compete();
 console.log(`Direct handoff journey: ${passed} PASS. Synthetic fixtures retained under ignored cache.`);

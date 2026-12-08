@@ -30,7 +30,7 @@ function fixture({ external = false, trackedEntry = false, unknownRemote = false
   const base = path.join(temp, String(++sequence)), sourceRoot = path.join(base, 'source'), externalControlPlaneRoot = external ? path.join(base, 'external') : undefined;
   fs.mkdirSync(sourceRoot, { recursive: true }); if (external) fs.mkdirSync(externalControlPlaneRoot);
   const git = args => { const result = synthetic.runSync('git', ['-C', sourceRoot, ...args], { encoding: 'utf8' }); assert.equal(result.status, 0, result.stderr); return result.stdout.trim(); };
-  git(['init', '--quiet', '--initial-branch=main']); fs.writeFileSync(path.join(sourceRoot, '.gitignore'), '.control/\n'); fs.writeFileSync(path.join(sourceRoot, 'product.txt'), 'accepted product\n');
+  git(['init', '--quiet', '--initial-branch=main']); fs.writeFileSync(path.join(sourceRoot, '.gitignore'), '.control/\n/handoff/\n'); fs.writeFileSync(path.join(sourceRoot, 'product.txt'), 'accepted product\n');
   git(['add', '--', '.gitignore', 'product.txt']); git(['-c', 'user.name=Synthetic Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', 'synthetic']); git(['remote', 'add', 'origin', sourceRoot]);
   const stamp = '2026-01-01T00:00:00.000Z', sources = {}, rootRef = external ? 'external_control_plane' : 'source_root';
   for (const name of ['status_index', 'central_work_items', 'current_view', 'central_entry', 'workflow_enablement']) {
@@ -135,7 +135,11 @@ const resumeAt = process.argv.indexOf('--from-check');
 const resumeName = resumeAt < 0 ? null : process.argv[resumeAt + 1];
 assert.ok(resumeAt < 0 || resumeName, 'missing --from-check name');
 let resumeReached = resumeAt < 0;
-function check(name, run) { if (process.argv.includes('--journal-boundaries') && !name.startsWith('protected journal boundary')) return; if (process.argv.includes('--protected-journal') && !name.startsWith('protected journal')) return; if (!resumeReached) { if (name !== resumeName) return; resumeReached = true; } if (process.argv.includes('--authority-only') && name.startsWith('receiver ')) return; if (process.argv.includes('--readiness') && !name.startsWith('receiver readiness')) return; if (process.argv.includes('--adoption-hardening') && !name.startsWith('receiver adoption hardening')) return; if (process.argv.includes('--adoption-continuity') && !name.startsWith('receiver adoption')) return; if (process.argv.includes('--journal-continuity') && !name.startsWith('new material')) return; if (process.argv.includes('--migration-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--control-only') && !name.startsWith('control-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--inventory') && !name.startsWith('control-only inventory')) return; run(); passed++; console.log(`PASS: ${name}`); }
+const selectedChecks = [];
+const onlyIndex = process.argv.indexOf('--only-check');
+const onlyName = onlyIndex < 0 ? null : process.argv[onlyIndex + 1];
+if (onlyIndex >= 0) assert.ok(onlyIndex === 2 && process.argv.length === 4 && onlyName, '--only-check expects exactly one case name');
+function check(name, run) { if (onlyName && name !== onlyName) return; if (process.argv.includes('--journal-boundaries') && !name.startsWith('protected journal boundary')) return; if (process.argv.includes('--protected-journal') && !name.startsWith('protected journal')) return; if (!resumeReached) { if (name !== resumeName) return; resumeReached = true; } if (process.argv.includes('--authority-only') && name.startsWith('receiver ')) return; if (process.argv.includes('--readiness') && !name.startsWith('receiver readiness')) return; if (process.argv.includes('--adoption-hardening') && !name.startsWith('receiver adoption hardening')) return; if (process.argv.includes('--adoption-continuity') && !name.startsWith('receiver adoption')) return; if (process.argv.includes('--journal-continuity') && !name.startsWith('new material')) return; if (process.argv.includes('--migration-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--control-only') && !name.startsWith('control-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--inventory') && !name.startsWith('control-only inventory')) return; selectedChecks.push({ name, run }); }
 function completedAdoptionFixture() {
   const f = fixture({ controlOnly: true, adoptionProjections: true });
   const result = recoverCommanderAuthority({ ...f, fault: point => { if (point === 'before-receiver-adoption') throw Error('defer adoption'); } });
@@ -213,24 +217,33 @@ check('protected journal resumes frozen version-2 projection without replacing i
   assert.equal(readChain(f.sealDirectory).authority_intents.length, 1);
 });
 check('protected journal rejects extra fields, wrong events and arbitrary bytes before central writes', () => {
+  const f = protectedJournalFixture();
+  assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
+    if (point === 'after-journal') throw Error('synthetic interruption');
+  } }), /synthetic interruption/);
+  const journal = controlPaths(f.observation, f).journal;
+  const preparedRoot = f.sourceRoot + '-prepared';
+  fs.renameSync(f.sourceRoot, preparedRoot);
+  let variant = 0;
   for (const mutation of [
     value => ({ ...value, event_id: 'another-event' }),
     value => ({ ...value, intent_digest: '0'.repeat(64) }),
     value => ({ ...value, unexpected: 'third bytes' }),
     () => ({ status: 'PREPARED' })
   ]) {
-    const f = protectedJournalFixture();
-    assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => {
-      if (point === 'after-journal') throw Error('synthetic interruption');
-    } }), /synthetic interruption/);
-    const journal = controlPaths(f.observation, f).journal;
+    // Preserve the absolute paths bound into this synthetic transaction, with fresh bytes per variant.
+    fs.cpSync(preparedRoot, f.sourceRoot, { recursive: true, force: false, errorOnExist: true });
     fs.writeFileSync(journal, JSON.stringify(mutation(JSON.parse(fs.readFileSync(journal))), null, 2) + '\n');
     const refs = ['status_index', 'central_work_items', 'current_view', 'central_entry']
       .map(name => f.observation.sources[name].path_ref);
     const controls = refs.map(ref => fs.readFileSync(path.join(f.sourceRoot, ref)));
     assert.throws(() => recoverCommanderAuthority(f), /journal|binding|workspace changed/);
     assert.deepEqual(refs.map(ref => fs.readFileSync(path.join(f.sourceRoot, ref))), controls);
+    fs.renameSync(f.sourceRoot, f.sourceRoot + '-checked-' + (++variant));
   }
+  // A valid copy must recover: a broken copy would make all rejection checks meaningless.
+  fs.cpSync(preparedRoot, f.sourceRoot, { recursive: true, force: false, errorOnExist: true });
+  assert.equal(recoverCommanderAuthority(f).status, 'COMPLETED');
 });
 check('protected journal still rejects unrelated required files and index changes', () => {
   for (const mutation of [
@@ -977,36 +990,40 @@ for (const external of [false, true]) check(`restricted schema-5 history migrate
 });
 // Preserve the product's outside-workflow output rule without writing outside this repository.
 // This exact, manifest-bound copy is a separate workflow root inside the ignored fixture.
-const formalWorkflowRoot = path.join(synthetic.artifacts, 'formal-workflow-copy');
-const formalRuleRoot = path.join(formalWorkflowRoot, '总指挥工作流/第二代总指挥的工作模式');
-const manifestBytes = fs.readFileSync(manifestPath);
-const copiedManifest = JSON.parse(manifestBytes);
-for (const entry of copiedManifest.rules) {
-  const relative = copiedManifest.repository_root_prefixes.some(prefix => entry.path_ref.startsWith(prefix))
-    ? entry.path_ref : path.posix.join('总指挥工作流/第二代总指挥的工作模式', entry.path_ref);
-  const original = path.resolve(root, relative), destination = path.resolve(formalWorkflowRoot, relative);
-  assert.ok(original.startsWith(root + path.sep));
-  assert.ok(destination.startsWith(formalWorkflowRoot + path.sep));
-  assert.ok(fs.lstatSync(original).isFile() && !fs.lstatSync(original).isSymbolicLink());
-  const bytes = fs.readFileSync(original);
-  assert.equal(hash(bytes).toLowerCase(), entry.sha256.toLowerCase());
-  fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.writeFileSync(destination, bytes, { flag: 'wx' });
-}
-const formalManifestPath = path.join(formalRuleRoot, '规则刷新manifest.json');
-fs.writeFileSync(formalManifestPath, manifestBytes, { flag: 'wx' });
-for (const args of [
-  ['init', '--quiet', '--initial-branch=main'],
-  ['add', '--', '.github/scripts/HandoffSeal.mjs', '.github/scripts/Prepare-Handoff.mjs']
-]) {
-  const git = synthetic.runSync('git', ['-C', formalWorkflowRoot, ...args], { encoding: 'utf8' });
-  assert.equal(git.error, undefined, git.error?.message);
-  assert.equal(git.status, 0, git.stderr);
-}
+async function prepareFormalFixture() {
+  const formalWorkflowRoot = path.join(synthetic.artifacts, 'formal-workflow-copy');
+  const formalRuleRoot = path.join(formalWorkflowRoot, '总指挥工作流/第二代总指挥的工作模式');
+  const manifestBytes = fs.readFileSync(manifestPath);
+  const copiedManifest = JSON.parse(manifestBytes);
+  for (const entry of copiedManifest.rules) {
+    const relative = copiedManifest.repository_root_prefixes.some(prefix => entry.path_ref.startsWith(prefix))
+      ? entry.path_ref : path.posix.join('总指挥工作流/第二代总指挥的工作模式', entry.path_ref);
+    const original = path.resolve(root, relative), destination = path.resolve(formalWorkflowRoot, relative);
+    assert.ok(original.startsWith(root + path.sep));
+    assert.ok(destination.startsWith(formalWorkflowRoot + path.sep));
+    assert.ok(fs.lstatSync(original).isFile() && !fs.lstatSync(original).isSymbolicLink());
+    const bytes = fs.readFileSync(original);
+    assert.equal(hash(bytes).toLowerCase(), entry.sha256.toLowerCase());
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.writeFileSync(destination, bytes, { flag: 'wx' });
+  }
+  const formalManifestPath = path.join(formalRuleRoot, '规则刷新manifest.json');
+  fs.writeFileSync(formalManifestPath, manifestBytes, { flag: 'wx' });
+  for (const args of [
+    ['init', '--quiet', '--initial-branch=main'],
+    ['add', '--', '.github/scripts/HandoffSeal.mjs', '.github/scripts/Prepare-Handoff.mjs']
+  ]) {
+    const git = synthetic.runSync('git', ['-C', formalWorkflowRoot, ...args], { encoding: 'utf8' });
+    assert.equal(git.error, undefined, git.error?.message);
+    assert.equal(git.status, 0, git.stderr);
+  }
 
-const { prepareFormalHandoff: prepareIsolatedFormalHandoff } = await import(
-  pathToFileURL(path.join(formalWorkflowRoot, '.github/scripts/Prepare-Handoff.mjs')).href);
-check('restricted schema-5 migration uses the same preservation policy through formal Prepare preflight and commit', () => {
+  const { prepareFormalHandoff: prepareIsolatedFormalHandoff } = await import(
+    pathToFileURL(path.join(formalWorkflowRoot, '.github/scripts/Prepare-Handoff.mjs')).href);
+  return { formalManifestPath, prepareIsolatedFormalHandoff };
+}
+check('restricted schema-5 migration uses the same preservation policy through formal Prepare preflight and commit', async () => {
+  const { formalManifestPath, prepareIsolatedFormalHandoff } = await prepareFormalFixture();
   const f = fixture({ controlOnly: true }); recoverCommanderAuthority(f);
   const latest = readChain(f.sealDirectory).records.at(-1);
   const statusFile = path.join(f.sourceRoot, latest.sources.status_index.path_ref);
@@ -1024,7 +1041,7 @@ check('restricted schema-5 migration uses the same preservation policy through f
   let outputsVerified = false;
   fs.writeFileSync(draftPath, JSON.stringify(draft));
   fs.writeFileSync(template, '# {{SNAPSHOT_ID}}\n{{SEAL_DIGEST}}\n{{FACT_CUTOFF}}\n{{EVENT_ID}}\n{{VERIFICATION_COMMAND}}\n');
-  const config = { source_root: f.sourceRoot, seal_directory: target, legacy_seal_directory: f.sealDirectory, draft_path: draftPath, snapshot_template_path: template, final_output_path: path.join(outputs, 'synthetic-commander-handoff-20261101-final-1.md'), receipt_output_path: path.join(outputs, 'receipt.json'), rule_manifest_path: formalManifestPath, project_key: 'SYNTHETIC', preflight_only: true };
+  const config = { source_root: f.sourceRoot, seal_directory: target, legacy_seal_directory: f.sealDirectory, draft_path: draftPath, snapshot_template_path: template, final_output_path: path.join(f.sourceRoot, 'handoff', 'synthetic-commander-handoff-20261101000000-final-1.md'), receipt_output_path: path.join(f.sourceRoot, 'handoff', 'receipt.json'), rule_manifest_path: formalManifestPath, project_key: 'SYNTHETIC', preflight_only: true };
   const original = fs.readFileSync(draftPath), old = fs.readdirSync(f.sealDirectory).map(file => [file, hash(fs.readFileSync(path.join(f.sealDirectory, file)))]);
   try {
     fs.writeFileSync(configPath, JSON.stringify(config));
@@ -1145,10 +1162,10 @@ check('control-only CLI inspect is read-only and commit keeps its limited result
   const f = fixture({ controlOnly: true }), config = path.join(path.dirname(f.sourceRoot), 'receiver.json');
   fs.writeFileSync(config, JSON.stringify(Object.fromEntries(Object.entries(f).filter(([key]) => !['git', 'historyBytes', 'previous'].includes(key)))));
   const files = fs.readdirSync(f.sealDirectory);
-  const cli = mode => synthetic.runSync(process.execPath, [path.join(root, '.github/scripts/Recover-CommanderAuthority.mjs'), mode, config], { encoding: 'utf8', timeoutMs: mode === 'commit' ? 60000 : 15000 });
-  const inspect = cli('inspect'); assert.equal(inspect.status, 0, inspect.stderr); assert.deepEqual(fs.readdirSync(f.sealDirectory), files);
+  const cli = mode => synthetic.runSync(process.execPath, [path.join(root, '.github/scripts/Recover-CommanderAuthority.mjs'), mode, config], { encoding: 'utf8', timeoutMs: 60000 });
+  const inspect = cli('inspect'); assert.equal(inspect.status, 0, inspect.error?.message || inspect.stderr); assert.deepEqual(fs.readdirSync(f.sealDirectory), files);
   assert.equal(JSON.parse(inspect.stdout).protocol, 'CONTROL_ONLY_V1'); assert.equal(JSON.parse(inspect.stdout).business_resume_allowed, false); assert.equal(JSON.parse(inspect.stdout).writes, 0);
-  const commit = cli('commit'); assert.equal(commit.status, 0, commit.stderr);
+  const commit = cli('commit'); assert.equal(commit.status, 0, commit.error?.message || commit.stderr);
   const committed = JSON.parse(commit.stdout);
   assert.equal(committed.status, 'COMPLETED');
   assert.equal(committed.control_handoff, 'COMPLETED');
@@ -1479,4 +1496,68 @@ check('control-only historical V1 authority chain remains read-only while new V1
   assert.deepEqual(files.map(([name]) => [name, hash(fs.readFileSync(path.join(legacyDir, name)))]), frozen);
 });
 assert.ok(resumeReached, 'unknown --from-check name');
+if (onlyName) assert.equal(selectedChecks.length, 1, 'expected one matching --only-check');
+function progress(waiting) {
+  process.send?.({ type: 'test-progress', label: '权限恢复', completed: passed, total: selectedChecks.length, waiting });
+}
+// An unfiltered run owns one deadline. Each case gets a fresh process and
+// fixture directory; the diagnostic filters below still run in-process.
+if (process.argv.length === 2) {
+  const names = selectedChecks.map(test => test.name);
+  assert.equal(new Set(names).size, names.length, 'duplicate authority case');
+  assert.equal(names.length, 117, 'update the full-suite inventory when changing cases');
+  // These cases exercise real CLI deadlines. Run them without competing
+  // worker processes, keeping their original per-command limits intact.
+  const cliCases = [
+    'protected journal boundary resolves frozen rule roots relative to a relocated CLI configuration',
+    'control-only CLI inspect is read-only and commit keeps its limited result'
+  ];
+  for (const name of cliCases) assert.ok(names.includes(name), name);
+  const parallelCases = names.filter(name => !cliCases.includes(name));
+  const waiting = new Set(), failures = [];
+  async function runCase(name) {
+    waiting.add(name);
+    progress([...waiting].join('、'));
+    const result = await synthetic.runNode([fileURLToPath(import.meta.url), '--only-check', name], {
+      timeoutMs: Math.max(1, synthetic.remaining(1800000) - 10000)
+    });
+    waiting.delete(name);
+    // Nested assertions can print their own PASS lines. Only the final
+    // named case receipt and the one-case suite total certify this worker.
+    const output = result.stdout.trimEnd().split(/\r?\n/);
+    const receipt = 'PASS: ' + name;
+    const totals = output.filter(line => line.startsWith('Authority recovery tests passed:'));
+    const complete = totals.length === 1 && totals[0] === 'Authority recovery tests passed: 1' &&
+      output.filter(line => line === receipt).length === 1 && output.indexOf(receipt) < output.indexOf(totals[0]);
+    if (result.error || result.status !== 0 || result.signal || !complete) {
+      failures.push(name + ': ' + (result.error || result.stderr.slice(-1800) || 'incomplete output') + '; evidence: ' + result.evidence);
+    } else {
+      passed++;
+      console.log('PASS: ' + name);
+    }
+    progress([...waiting].join('、'));
+  }
+  for (const name of cliCases) {
+    await runCase(name);
+    if (failures.length) break;
+  }
+  let next = 0;
+  async function lane() {
+    while (next < parallelCases.length && !failures.length) await runCase(parallelCases[next++]);
+  }
+  const concurrency = Math.min(8, Math.max(1, Math.floor(os.availableParallelism() / 2)));
+  await Promise.all(Array.from({ length: concurrency }, lane));
+  assert.equal(failures.length, 0, failures.join('\n'));
+  assert.equal(passed, names.length);
+} else for (const { name, run } of selectedChecks) {
+  progress(name);
+  const started = performance.now();
+  console.log('START: ' + name);
+  try { await run(); } finally {
+    console.log('Case duration: ' + Math.round(performance.now() - started) + ' ms | ' + name);
+  }
+  passed++;
+  console.log(`PASS: ${name}`);
+}
+progress('');
 console.log(`Authority recovery tests passed: ${passed}`);

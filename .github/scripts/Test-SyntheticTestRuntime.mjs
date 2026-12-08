@@ -13,6 +13,20 @@ async function check(name, run) {
 const fixture = fs.mkdtempSync(path.join(synthetic.artifacts, 'small-fixture-'));
 const hashState = directory => fs.readdirSync(directory).sort().map(name => [name, fs.readFileSync(path.join(directory, name), 'utf8')]);
 
+await check('timed cases announce entry and preserve original errors and PASS ownership', () => {
+  const runtimeUrl = new URL('./SyntheticTestRuntime.mjs', import.meta.url).href;
+  const script = [
+    'import { runTimedCase } from ' + JSON.stringify(runtimeUrl),
+    "runTimedCase('ok', () => console.log('inside'))",
+    "const failure = Error('original')",
+    "try { runTimedCase('bad', () => { throw failure }) } catch (e) { if (e !== failure) throw e; process.exitCode = 7 }"
+  ].join(';');
+  const result = synthetic.runSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.equal(result.status, 7);
+  assert.deepEqual(result.stdout.trim().replace(/duration: [0-9]+ ms/g, 'duration: N ms').split(/\r?\n/),
+    ['START: ok', 'inside', 'Case duration: N ms | ok', 'START: bad', 'Case duration: N ms | bad']);
+});
+
 await check('all inherited Git routing, trace and config injection is replaced, including mixed-case names', () => {
   const hostile = {
     PATH: process.env.PATH, GIT_DIR: 'untrusted', GIT_WORK_TREE: 'untrusted', GIT_COMMON_DIR: 'untrusted',

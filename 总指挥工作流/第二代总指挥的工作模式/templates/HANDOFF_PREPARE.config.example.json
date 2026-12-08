@@ -5,9 +5,10 @@
   "external_control_plane_root": null,
   "draft_path": "<HANDOFF_WORK_DIR>/handoff-draft-v3.json",
   "snapshot_template_path": "<HANDOFF_WORK_DIR>/handoff-snapshot-template.md",
-  "final_output_path": "<EXTERNAL_OUTPUT_DIR>/sample-project-commander-handoff-20260921-final-1.md",
-  "receipt_output_path": "<EXTERNAL_OUTPUT_DIR>/sample-project-commander-handoff-20260921-final-1.receipt.json",
+  "final_output_path": "<PROJECT_ROOT>/handoff/示例任务-commander-handoff-20260921020000-final-1.md",
+  "receipt_output_path": "<PROJECT_ROOT>/handoff/示例任务-commander-handoff-20260921020000-final-1.receipt.json",
   "rule_manifest_path": "<HANDOFF_WORK_DIR>/handoff-rule-manifest.json",
+  "task_name": "示例任务",
   "project_key": "<PROJECT_KEY>",
   "expected_previous_digest": null,
   "preflight_only": false

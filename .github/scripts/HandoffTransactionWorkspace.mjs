@@ -68,9 +68,15 @@ function observe(workspace, plan, options) {
     assert(rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel), 'untracked evidence escapes root');
     return { path_ref: ref, sha256: hash(fs.readFileSync(file)) };
   });
-  return { refs, controlModes, scoped: false, index, statuses, untracked,
-    diff: run(root, ['diff', '--binary', 'HEAD', '--']).toString('base64'),
-    controlDiffs: refs.map(ref => run(root, ['diff', '--binary', 'HEAD', '--', `:(literal)${ref}`]).toString('base64')) };
+  const diffArgs = ['diff', '--binary', 'HEAD', '--'];
+  const diff = run(root, diffArgs).toString('base64');
+  const paths = refs.map(ref => `:(literal)${ref}`);
+  // Recheck all targets together in a clean tree. If any changed, keep Git's
+  // individual patch bytes (including its per-path rename handling).
+  const stillClean = !diff && paths.length > 1 && !run(root, [...diffArgs, ...paths]).length;
+  const controlDiffs = stillClean ? paths.map(() => '') :
+    paths.map(ref => run(root, [...diffArgs, ref]).toString('base64'));
+  return { refs, controlModes, scoped: false, index, statuses, untracked, diff, controlDiffs };
 }
 function protectedEvidence(evidence) {
   const refs = new Set(evidence.refs), status = evidence.statuses.filter(token => !refs.has(token.slice(3)));

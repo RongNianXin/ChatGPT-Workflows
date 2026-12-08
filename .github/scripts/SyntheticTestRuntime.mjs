@@ -11,6 +11,17 @@ const positive = (value, label) => {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error('Invalid ' + label);
   return value;
 };
+// Synchronous handoff cases can spend minutes inside Git before returning.
+export function runTimedCase(name, run) {
+  const start = performance.now();
+  console.log('START: ' + name);
+  try {
+    run();
+  } finally {
+    console.log('Case duration: ' + Math.round(performance.now() - start) + ' ms | ' + name);
+  }
+}
+
 export function syntheticGitEnvironment(input, directory) {
   const env = Object.fromEntries(Object.entries(input).filter(([key]) =>
     !/^GIT_/i.test(key) && !/^(NODE_OPTIONS|NODE_PATH|GCM_INTERACTIVE)$/i.test(key)));
@@ -110,9 +121,21 @@ function createRuntime(artifacts, timeoutMs) {
       windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe', ...(options.ipc ? ['ipc'] : [])] });
     owned.add(child);
+    let reminder;
+    if (options.ipc) child.on('message', m => {
+      if (m?.type !== 'test-progress' || done || closing) return;
+      clearInterval(reminder);
+      const prefix = m.label + '：' + (m.countLabel || '已完成 ') + m.completed + '/' + m.total;
+      console.log(prefix + (m.waiting ? '，等待' + m.waiting : ''));
+      const since = Date.now();
+      if (m.waiting) reminder = setInterval(() => {
+        if (!closing && child.exitCode === null && child.signalCode === null)
+          console.log(prefix + '，仍在等待' + m.waiting + '返回结果（距上次用例状态更新 ' + Math.floor((Date.now() - since) / 1000) + ' 秒）');
+      }, 30000);
+    });
     let done = false, closing = false, primary = null, stdoutChunks = [], stderrChunks = [], bytes = 0;
     const finish = (status, signal, cleanup = null) => {
-      if (done) return; done = true; clearTimeout(timer);
+      if (done) return; done = true; clearTimeout(timer); clearInterval(reminder);
       const result = { status: primary ? null : status, signal, error: primary?.message || null,
         stdout: Buffer.concat(stdoutChunks).toString('utf8'), stderr: Buffer.concat(stderrChunks).toString('utf8'), cleanup, evidence: directory };
       fs.writeFileSync(path.join(directory, 'result.json'), JSON.stringify({ ...result, stdout: undefined, stderr: undefined }));
@@ -132,6 +155,7 @@ function createRuntime(artifacts, timeoutMs) {
       try {
         fs.appendFileSync(kind === 'stdout' ? stdoutFile : stderrFile, buffer);
         if (kind === 'stdout') stdoutChunks.push(buffer); else stderrChunks.push(buffer);
+        if (kind === 'stdout') options.onStdout?.(buffer);
         if (options.liveOutput) process[kind].write(buffer);
       } catch (error) { void fail(error); }
     };

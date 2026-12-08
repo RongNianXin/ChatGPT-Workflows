@@ -33,7 +33,7 @@ export const REQUIRED_RULES = [
   '总指挥工作流/第二代总指挥的工作模式/10-自动状态索引规范.md',
   '总指挥工作流/第二代总指挥的工作模式/总指挥轻量交接启动配置.md'
 ];
-const CONFIG_KEYS = new Set(['seal_directory', 'legacy_seal_directory', 'source_root', 'external_control_plane_root', 'draft_path', 'snapshot_template_path', 'final_output_path', 'receipt_output_path', 'rule_manifest_path', 'live_rule_manifest_path', 'expected_previous_digest', 'transition_ticket', 'project_key', 'preflight_only']);
+const CONFIG_KEYS = new Set(['seal_directory', 'legacy_seal_directory', 'source_root', 'external_control_plane_root', 'draft_path', 'snapshot_template_path', 'final_output_path', 'receipt_output_path', 'rule_manifest_path', 'live_rule_manifest_path', 'expected_previous_digest', 'transition_ticket', 'project_key', 'task_name', 'preflight_only']);
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const resolveFrom = (base, value) => path.resolve(base, value);
 const isInside = (root, candidate) => {
@@ -717,11 +717,25 @@ export function prepareFormalHandoff(configPath) {
     legacySealDirectory = fs.realpathSync(resolveFrom(configDir, config.legacy_seal_directory));
     if (!isInside(sourceRoot, legacySealDirectory)) throw new Error('legacy seal directory must stay inside the source repository');
   }
-  if (!/^[a-z0-9][a-z0-9._-]*-commander-handoff-\d{8}-final-\d+\.md$/i.test(path.basename(finalPath))) throw new Error('formal output filename must include project slug, date, final, and an incrementing number');
-  if (finalPath === receiptPath) throw new Error('formal output and receipt must use different paths');
+  const folder = path.join(sourceRoot, 'handoff');
   const physicalFinalPath = physicalTarget(finalPath);
   const physicalReceiptPath = physicalTarget(receiptPath);
-  if (isInside(workflowRoot, physicalFinalPath) || isInside(workflowRoot, physicalReceiptPath) || isInside(sourceRoot, physicalFinalPath) || isInside(sourceRoot, physicalReceiptPath) || (externalControlPlaneRoot && (isInside(externalControlPlaneRoot, physicalFinalPath) || isInside(externalControlPlaneRoot, physicalReceiptPath)))) throw new Error('formal output and receipt must be stored outside the workflow, source, and external control-plane repositories');
+  if (finalPath === receiptPath || [finalPath, receiptPath].some(file =>
+    path.dirname(file) !== folder || physicalTarget(file) !== file)) {
+    throw new Error('formal artifacts must stay inside project-root handoff/');
+  }
+  const tracked = spawnSync('git', ['-C', sourceRoot, 'ls-files', '--', 'handoff'], { encoding: 'utf8' });
+  if (tracked.status !== 0 || tracked.stdout || [finalPath, receiptPath, folder + '/'].some(file =>
+    spawnSync('git', ['-C', sourceRoot, 'check-ignore', '-q', '--', file]).status !== 0)) {
+    throw new Error('handoff/ must be ignored and untracked');
+  }
+  const naming = /^([^<>:"/\\|?*\x00-\x1f]+)-commander-handoff-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})-final-([1-9]\d*)\.md$/u.exec(path.basename(finalPath));
+  if (!naming) throw new Error('formal output filename requires task name, UTC timestamp and sequence');
+  const [, fileTask, year, month, day, hour, minute, second] = naming;
+  const generatedAt = `${year}-${month}-${day}T${hour}:${minute}:${second}Z`;
+  if (!Number.isFinite(Date.parse(generatedAt)) || new Date(generatedAt).toISOString().replace('.000Z', 'Z') !== generatedAt) throw new Error('invalid handoff generation time');
+  const taskName = config.task_name || fileTask;
+  if (typeof taskName !== 'string' || /[\r\n]/u.test(taskName) || taskName.replace(/[<>:"/\\|?*\x00-\x1f]/gu, '_') !== fileTask) throw new Error('task name differs from filename');
   const existingFinal = existingArtifact(finalPath), existingReceipt = existingArtifact(receiptPath);
 
   const physicalSealDirectory = physicalTarget(sealDirectory);
@@ -886,6 +900,15 @@ export function prepareFormalHandoff(configPath) {
       throw new Error('snapshot verification command does not match the live seal directory and source root');
     }
     body = withReceptionInstructions(body, seal, takeoverPrompt);
+    const sender = observeControlIdentity(draft, { sourceRoot, externalControlPlaneRoot }).identity?.platform_task_id;
+    if (!sender || sender === 'UNKNOWN') throw new Error('verified sender platform task ID required');
+    body += `
+完整项目名称：${config.project_key}
+任务角色：总指挥
+任务名称：${taskName}
+移交者平台任务 ID：${sender}
+生成时间（UTC）：${generatedAt}
+`;
     const finalBytes = Buffer.from(body, 'utf8');
     const receipt = {
       schema_version: 1,
