@@ -36,9 +36,9 @@ Let scripts handle fixed checks so AI does less repetitive work, while preservin
 > [!TIP]
 > **Maintenance status: active.** New workflows, troubleshooting notes, and local tools are added after verification. See the [changelog](CHANGELOG.md) and commit history for the actual record.
 
-## Latest update · 2026-12-07
+## Latest update · 2026-12-11
 
-When you request a cross-check, the main agent and reviewer form their own judgments before comparing evidence. When a task needs your permissions or materials, the agent checks the full sequence of steps and groups the necessary requests. [Change details](CHANGELOG.md)
+Scenario 5A carries existing implementation authorization through writing, readback, and validation, with separate checks for review completion and final delivery. Scenario 1E prepares a handoff for the current task without a task-name placeholder. [Change details](CHANGELOG.md)
 
 ## Start here
 
@@ -167,4 +167,4 @@ Released under the [MIT License](LICENSE).
 
 This project acknowledges the [LINUX DO](https://linux.do/) community and supports sincere, friendly knowledge sharing and exchange.
 
-<!-- README-SOURCE-SHA256: 9d11a9e37ebd711a722f6810dd7b566a272a6b29e7fe7397317ba70062d033b3 -->
+<!-- README-SOURCE-SHA256: 140e677909aec57f31dabfb0ec5aa9f148ff40995b89bd8f1a3342d7cd985de0 -->

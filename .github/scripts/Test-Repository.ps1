@@ -665,7 +665,7 @@ function Test-CommanderIndependentReviewRoutingCases {
     foreach ($phrase in @('可说“AI交叉检查”或“审查者模式”', '普通“再检查”或“你再自查一下”默认由当前 AI 做结构化自审', '只询问或讨论场景五时不启动配对', '默认只用一名独立审查者')) {
         if (-not $manual.Contains($phrase)) { throw "Independent-review natural-language routing contract missing: $phrase" }
     }
-    foreach ($phrase in @('平台支持精简上下文就优先使用不复制完整历史的方式', '审查分为两种范围', '首轮无实质问题即收口', '不得把“讨论到一致”作为开启新轮次或通过的理由')) {
+    foreach ($phrase in @('平台支持精简上下文就优先使用不复制完整历史的方式', '审查分为两种范围', '首轮无实质问题即可结束本批审查，最终交付按3.2核账', '审查完成、实施待办', '有权收口方在既有契约内明确安排的阶段暂停仍有效', '不能凭场景名称要求操作者重复授权', '不得把“讨论到一致”作为开启新轮次或通过的理由')) {
         if (-not $contract.Contains($phrase)) { throw "Independent-review minimum-sufficient review contract missing: $phrase" }
     }
     Write-Host "Commander independent-review routing: PASS ($($cases.Count) route cases, $($carrierCases.Count) carrier cases; documentary boundary checks; no live Agent tests)"
@@ -682,7 +682,7 @@ function Test-PublicUsageCasePrivacyContract {
         if (-not $strategy.Contains($phrase)) { throw "Model/resource contract missing: $phrase" }
     }
     $review = Get-Content -LiteralPath $reviewPath -Raw -Encoding utf8
-    foreach ($phrase in @('默认配置是一名执行者', '聚焦审查', '完整独立审查', '首轮无实质问题即收口', '不得把“讨论到一致”作为开启新轮次或通过的理由')) {
+    foreach ($phrase in @('默认配置是一名执行者', '聚焦审查', '完整独立审查', '首轮无实质问题即可结束本批审查，最终交付按3.2核账', '审查完成、实施待办', '有权收口方在既有契约内明确安排的阶段暂停仍有效', '不能凭场景名称要求操作者重复授权', '不得把“讨论到一致”作为开启新轮次或通过的理由')) {
         if (-not $review.Contains($phrase)) { throw "Independent-review cost contract missing: $phrase" }
     }
     if (-not (Test-Path -LiteralPath $casePath -PathType Leaf)) { throw 'Anonymized usage case is missing' }
