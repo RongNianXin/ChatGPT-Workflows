@@ -869,9 +869,25 @@ try {
   }
   check('hydrated snapshot uses the verified public rule root and resolved receipt and source inventory', () => {
     const input = hydrationCase(403);
+    const example = '~~~md\n## 轻量加载基线\n- 项目根：旧值（严禁使用）\n- [中央清单](wrong.md)；示例，禁用\n~~~';
+    const decision = '## 最新纠正\n只替换 B，保留 A。\n### 在途操作\n回执未知，先查证。';
+    const template = fs.readFileSync(input.templatePath, 'utf8')
+      .replace('## 轻量加载基线', example + '\n## 轻量加载基线')
+      .replace('## 使用边界', decision + '\n## 使用边界')
+      .replace('old-candidate/list.md)', 'old-candidate/list(1).md)；只允许审阅，严禁覆盖')
+      .replace('<old-candidate/view.md>)', '<old-candidate/view(2).md> "只读，绝不覆盖")；封条来源；先看进度')
+      .replace('loading.json>)', 'loading.json> "仅供核对")')
+      .replace('{{MACHINE_RECORD}}', '{{MACHINE_RECORD}}；仅限本次核验');
+    fs.writeFileSync(input.templatePath, template.replaceAll('\n', '\r\n'));
     const result = prepareFormalHandoff(input.configPath);
     assert.equal(result.receipt.inventory_verification.status, 'NOT_DECLARED');
     const body = fs.readFileSync(input.finalPath, 'utf8');
+    assert.ok(body.includes(example.replaceAll('\n', '\r\n')));
+    assert.ok(body.includes(decision.replaceAll('\n', '\r\n')));
+    assert.match(body, /中央清单\].*；封条来源；只允许审阅，严禁覆盖/);
+    assert.match(body, /进度视图\].*> "只读，绝不覆盖"\)；封条来源；先看进度/);
+    assert.match(body, /本任务加载记录\].*> "仅供核对"\)；封条来源/);
+    assert.ok(body.includes(`- 机器记录：${input.inventoryPath}；仅限本次核验`));
     assert.ok(body.includes(`- 规则根：${workflowFilesRoot}`));
     assert.ok(body.includes(`- 机器记录：${input.inventoryPath}`));
     assert.ok(body.includes(`- 独立生成回执：${input.receiptPath}`));
@@ -882,6 +898,22 @@ try {
     assert.match(body, /机器记录指针，读取前核验/);
     assert.match(body, /--summary/);
     assert.doesNotMatch(body, /stale baseline|old-candidate|{{[A-Z_]+}}/);
+  });
+  check('ambiguous snapshot sections and broken links fail before sealing', () => {
+    const input = hydrationCase(503);
+    const original = fs.readFileSync(input.templatePath, 'utf8');
+    for (const [template, error] of [
+      [original + '## 轻量加载基线\n', /duplicate snapshot baseline/],
+      [original.replace('## 使用边界', '遗漏结束标题'), /delimit the snapshot baseline/],
+      [original.replace('view.md>)', 'view.md>；只审阅，严禁覆盖)'), /malformed snapshot link/],
+      [original.replace('list.md)', 'list.md；禁止覆盖'), /malformed snapshot link/]
+    ]) {
+      fs.writeFileSync(input.templatePath, template);
+      assert.throws(() => prepareFormalHandoff(input.configPath), error);
+      assert.equal(fs.existsSync(input.finalPath), false);
+      assert.equal(fs.existsSync(input.receiptPath), false);
+      assert.deepEqual(fs.readdirSync(input.config.seal_directory), []);
+    }
   });
   check('formal historical restrictions deliver the control-only route and one complete operator confirmation', () => {
     const input = hydrationCase(490);

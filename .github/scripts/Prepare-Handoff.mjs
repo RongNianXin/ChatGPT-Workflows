@@ -619,6 +619,63 @@ function withReceptionInstructions(body, seal, prompt) {
   return `${body.trimEnd()}\n\n${marker}BEGIN -->\n${instructions}<!-- HANDOFF_RECEPTION:END -->\n`;
 }
 
+// Only the baseline section belongs to the generator. A later section can
+// contain the only copy of a correction, even when all source hashes match.
+function parseSnapshotTemplate(template) {
+  const lines = template.split(/(?<=\n)/);
+  const content = [];
+  let start = -1;
+  let end = -1;
+  let fence;
+  for (const [index, line] of lines.entries()) {
+    if (fence) {
+      if (fence.test(line)) fence = undefined;
+      continue;
+    }
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (marker) {
+      fence = new RegExp(`^ {0,3}${marker[0]}{${marker.length},}\\s*$`);
+      continue;
+    }
+    if (/^ {0,3}#{1,6}(?:\s|$)/.test(line)) {
+      if (start >= 0 && end < 0) end = index;
+      if (line.trim() === '## 轻量加载基线') {
+        if (start >= 0) throw new Error('INPUT_REQUIRED: duplicate snapshot baseline section');
+        start = index;
+      }
+    }
+    if (start < 0 || end >= 0) content.push(index);
+  }
+  if (start >= 0 && end < 0) throw new Error('INPUT_REQUIRED: delimit the snapshot baseline with the next heading');
+  return { lines, content, start, end };
+}
+
+function refreshSourceLink(line, label, file, evidence) {
+  const prefix = `- [${label}](`;
+  const target = line.slice(prefix.length);
+  // Angle brackets allow parentheses in paths. Plain destinations may also
+  // contain balanced parentheses. Never consume the following instructions.
+  let depth = 0;
+  let cursor = 0;
+  if (target.startsWith('<')) {
+    const close = target.indexOf('>');
+    if (close < 0) throw new Error(`INPUT_REQUIRED: malformed snapshot link: ${label}`);
+    cursor = close + 1;
+  } else {
+    for (; cursor < target.length; cursor++) {
+      const char = target[cursor];
+      if (char === '\\' && /[()\\]/.test(target[cursor + 1])) cursor++;
+      else if (char === '(') depth++;
+      else if (char === ')' && depth > 0) depth--;
+      else if (char === ')' || /\s/.test(char)) break;
+    }
+  }
+  const ending = target.slice(cursor).match(/^(?:[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?[ \t]*\)/);
+  if (depth !== 0 || !ending) throw new Error(`INPUT_REQUIRED: malformed snapshot link: ${label}`);
+  const tail = target.slice(cursor + ending[0].length).replace(/^；(?:封条来源|机器记录指针，读取前核验)(?=；|\r?\n|$)/, '');
+  return `${prefix}<${file}>${ending[0]}；${evidence}${tail}`;
+}
+
 function hydrateSnapshotTemplate(template, { draft, sourceRoot, externalControlPlaneRoot, ruleRoot, ruleManifest, ruleManifestDigest, sealDirectory, receiptPath }) {
   const machineRecord = draft.sources?.handoff_inventory?.path_ref
     ? resolveSource(draft.sources.handoff_inventory, sourceRoot, externalControlPlaneRoot, 'handoff_inventory')
@@ -638,9 +695,10 @@ function hydrateSnapshotTemplate(template, { draft, sourceRoot, externalControlP
     ['进度视图', 'current_view', 'CURRENT_VIEW'], ['本任务加载记录', 'loading_record', 'LOADING_RECORD'],
     ['本轮任务契约', 'task_contract', 'TASK_CONTRACT']
   ];
+  const { lines, content, start, end } = parseSnapshotTemplate(template);
   const links = [];
   for (const [label, name, token] of linkSources) {
-    if (!template.includes(`[${label}]`) && !template.includes(`{{${token}}}`)) continue;
+    if (!content.some(i => lines[i].startsWith(`- [${label}](`) || lines[i].includes(`{{${token}}}`))) continue;
     const source = draft.sources?.[name];
     let file, evidence = '封条来源';
     if (source) file = resolveSource(source, sourceRoot, externalControlPlaneRoot, name);
@@ -663,7 +721,6 @@ function hydrateSnapshotTemplate(template, { draft, sourceRoot, externalControlP
     ...rows.map(([name, digest]) => `| ${name} | ${digest} |`), '',
     `规则总清单：规则刷新manifest.json，SHA-256=${ruleManifestDigest}。必要未跟踪保留文件：${draft.workspace?.required_untracked?.map(item => item.path_ref).join('、') || '无'}；已跟踪但未提交的代码、配置和测试见机器记录保留清单，工作区聚合指纹见封条。`, ''
   ].join('\n');
-  let rendered = template.replace(/## 轻量加载基线[\s\S]*?(?=\n## 使用边界)/, baseline);
   const replacements = new Map([
     ['{{SOURCE_ROOT}}', sourceRoot],
     ['{{RULE_ROOT}}', ruleRoot],
@@ -671,17 +728,29 @@ function hydrateSnapshotTemplate(template, { draft, sourceRoot, externalControlP
     ['{{MACHINE_RECORD}}', machineRecord],
     ['{{RECEIPT_PATH}}', receiptPath],
   ]);
-  for (const [token, value] of replacements) rendered = rendered.replaceAll(token, value);
-  for (const { label, token, file, evidence } of links) {
-    rendered = rendered.replaceAll(`{{${token}}}`, file)
-      .replace(new RegExp(`^- \\[${label}\\]\\([^\\r\\n]*$`, 'gm'), `- [${label}](<${file}>)；${evidence}`);
+  // Replace the field value, retaining any instructions after the delimiter.
+  const receiptNote = '；生成未发送是正常状态，本附件实际收到才构成送达，不继承旧回执。';
+  const fields = new Map([
+    ['项目根', sourceRoot], ['规则根', ruleRoot], ['本轮规则版本', ruleManifest.rule_version],
+    ['机器记录', machineRecord], ['当前封条目录', sealDirectory], ['独立生成回执', receiptPath]
+  ]);
+  for (const { token, file } of links) replacements.set(`{{${token}}}`, file);
+  for (const index of content) {
+    let line = lines[index];
+    const field = line.match(/^- ([^：\r\n]+)：(?:\{\{[A-Z_]+\}\}|[^；\r\n]*)/);
+    if (field && fields.has(field[1])) {
+      const label = field[1];
+      const tail = line.slice(field[0].length);
+      const note = label === '独立生成回执' && !tail.startsWith(receiptNote) ? receiptNote : '';
+      line = `- ${label}：${fields.get(label)}${note}${tail}`;
+    }
+    for (const { label, file, evidence } of links) {
+      if (line.startsWith(`- [${label}](`)) line = refreshSourceLink(line, label, file, evidence);
+    }
+    lines[index] = line.replace(/\{\{[A-Z_]+\}\}/g, token => replacements.get(token) ?? token);
   }
-  rendered = rendered.replace(/^- 项目根：.*$/m, `- 项目根：${sourceRoot}`)
-    .replace(/^- 规则根：.*$/m, `- 规则根：${ruleRoot}`)
-    .replace(/^- 本轮规则版本：.*$/m, `- 本轮规则版本：${ruleManifest.rule_version}`)
-    .replace(/^- 机器记录：.*$/m, `- 机器记录：${machineRecord}`)
-    .replace(/^- 当前封条目录：.*$/m, `- 当前封条目录：${sealDirectory}`)
-    .replace(/^- 独立生成回执：.*$/m, `- 独立生成回执：${receiptPath}；生成未发送是正常状态，本附件实际收到才构成送达，不继承旧回执。`);
+  if (start >= 0) lines.splice(start, end - start, baseline + '\n');
+  const rendered = lines.join('');
   if (rendered.includes('2534edaee5ebf7e06111e662a0f99b73c75419795a49c242c0f04a880b138e8c') || rendered.includes('230eb69c68b8b5bc346564dd4c6104f460d3a6cea7822f1f563bde8d1ec01525')) {
     throw new Error('snapshot template contains a stale rule fingerprint');
   }
@@ -893,9 +962,9 @@ export function prepareFormalHandoff(configPath) {
     for (const [token, value] of Object.entries(replacements)) {
       if (token === '{{VERIFICATION_COMMAND}}' && !body.includes(token)) continue;
       if (!body.includes(token)) throw new Error(`snapshot template is missing placeholder: ${token}`);
-      body = body.replaceAll(token, value);
+      body = body.replaceAll(token, () => value);
     }
-    body = body.replace(verificationCommandPattern, verificationCommand);
+    body = body.replace(verificationCommandPattern, () => verificationCommand);
     if (body.match(verificationCommandPattern)?.[0] !== verificationCommand) {
       throw new Error('snapshot verification command does not match the live seal directory and source root');
     }

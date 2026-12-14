@@ -69,6 +69,13 @@ const meaningRule = handoffRule.split(meaningAnchor)[1]?.split('交付前回读�
 const manualForHandoff = read('01-操作者操作手册.md');
 const copyPrompt = heading => ruleSection(manualForHandoff, heading).match(/```text\n([\s\S]*?)```/)?.[1] ?? '';
 const handoffRequirements = [
+  ['final material replay', meaningRule, ['核对具体对象，不能只对总数', '最后可证步骤', '从实际交付正文及必读材料还原', '只补交付，不重做业务']],
+  ['commander sender', copyPrompt('### 场景 1C：旧总指挥准备移交身份'), ['最新纠正', '决定及理由', '回查入口及禁止重放项', '从最终主附件和必读材料反查']],
+  ['commander receiver', copyPrompt('### 场景 1D：新总指挥接手身份'), ['按最新纠正核对', '待验收和待回执', '未查明不重放', '完成回读前没有业务调度权']],
+  ['task sender continuity', copyPrompt('### 场景 1E：普通任务移交对话'), ['验收条件', '在途和结果未知', '回查入口和禁止重放项', '什么仍有效', '失败尝试与重试条件']],
+  ['task receiver continuity', copyPrompt('### 场景 1F：普通任务接手对话'), ['未被替代的要求', '累计预算和停止条件', '先只读查证，未查明不重放']],
+  ['lightweight evidence', ruleSection(read('总指挥轻量交接启动配置.md'), '## 3. 第一次只读的最小读取链'), [meaningTarget, '疑似遗漏或将作高影响判断', '未查明不重放']],
+  ['commander record', ruleSection(read('07-总指挥交接记录模板.md'), '## 中央工作项投影'), [meaningTarget, '回查入口', '最终附件及必读材料']],
   ['decision boundaries', meaningRule, ['从可核的原始要求', '否定、例外、单位', '谁观察、谁推断、谁决定', '偏好', '其他仍有效的要求']],
   ['evidence and recovery', meaningRule, ['关键值按原文核对', '具体段落、页码或数据项', '多次转交', '独立原件的版本和必要范围', '仅有摘要且完整性无法核实', '只暂停依赖它的判断', '已有答复', '纯确认不增加回执']],
   ['sender prompt', copyPrompt('### 场景 1E：普通任务移交对话'), ['用原要求、最新纠正和未结事项反查遗漏', '其余有用细节指向可读原件的具体位置']],
@@ -83,6 +90,13 @@ for (const [label, section, phrases] of handoffRequirements) {
   if (!checkHandoffSection(section, phrases)) throw new Error(`Incomplete handoff rule: ${label}`);
 }
 const handoffMutations = [
+  ['final material replay', '核对具体对象，不能只对总数', '总数一致即可'],
+  ['commander sender', '从最终主附件和必读材料反查', '只读草稿'],
+  ['commander receiver', '未查明不重放', '超时后立即重试'],
+  ['task sender continuity', '什么仍有效', '只保留最后一次修改'],
+  ['task receiver continuity', '累计预算和停止条件', '新窗口从零计费'],
+  ['lightweight evidence', '疑似遗漏或将作高影响判断', '仅哈希不符'],
+  ['commander record', '最终附件及必读材料', '旧对话'],
   ['evidence and recovery', '关键值按原文核对。', ''],
   ['evidence and recovery', '只暂停依赖它的判断', '暂停全部工作'],
   ['sender prompt', '其余有用细节指向可读原件的具体位置', '另见资料'],
@@ -93,7 +107,7 @@ for (const [label, from, to] of handoffMutations) {
   const [, section, phrases] = handoffRequirements.find(([name]) => name === label);
   if (checkHandoffSection(section.replace(from, to), phrases)) throw new Error(`Accepted handoff mutation: ${from}`);
 }
-console.log('Handoff meaning: PASS (6 placement checks, 5 loss mutations rejected)');
+console.log(`Handoff meaning: PASS (${handoffRequirements.length} placement checks, ${handoffMutations.length} loss mutations rejected)`);
 const mechanismCoverageGuards = [
   '多个字段、容器、入口或配置分支',
   '在既有任务记录中列明同机制的实际覆盖范围',
@@ -503,6 +517,16 @@ checks.push(['verification cadence preserves real runtime, counterexamples and v
 checks.push(['Goal templates plan quality nodes and distinguish active continuation from paused recovery', read('01-操作者操作手册.md'), ['详细触发与最小判断包见02', '准备可预见的质量校准、自动验证和人工触发节点', '每个完整工作批次按变更影响和证据缺口', '且没有人工暂停、交接或等待你明确继续的要求时', '只有你明确要求继续、平台恢复已实际核验', '不代替你解除暂停，不清零预算']]);
 checks.push(['5A shares all operator inputs with readable originals and transparent exceptions', read('docs/EXECUTION_AND_INDEPENDENT_REVIEW.md'), ['### 1.4 场景5A的原始要求与参考资料对等', '全部附件、本地路径、网页链接、截图及其他参考资料', '作者的分析、推断与原文分开', '共享原件，不只共享总结', '逐项说明收到、可读取或具体缺口', '不证明材料已读', '新增资料同步，稳定材料复用', '不清零轮次', '不新建平行账本', '资料可读不等于可外发', '只限制依赖部分']]);
 checks.push(['5A template and dispatch distinguish minimal authorization evidence from full reference sharing', `${read('01-操作者操作手册.md')}\n${read('02-总指挥核心规则.md')}\n${read('09-自动化授权与风险分级.md')}`, ['按协作规范1.4', '对方实际可读且版本绑定的入口', '不能只转述你的总结', '新增资料及时同步', '不转发受禁止外发的原件', '不以摘要代原件', '授权核验的最小摘录不替代讨论所需原件共享']]);
+checks.push(['learning guidance covers connected and independent questions', ruleSection(read('06-复盘与优化规则.md'), '### 专业表达与低操作负担'), [
+  '先简答核心疑问，再搭知识骨架', '独立问题分支说明', '逐项回扣原问', '简单问题直接答', '按指定格式交付'
+]]);
+checks.push(['positive methods receive a transfer and counterexample check', ruleSection(read('06-复盘与优化规则.md'), '### 经验分层与执行落点'), [
+  '换一个领域', '不适用的反例', '有效做法或失败机制', '个人偏好按'
+]]);
+checks.push(['5A separates independent advice from permission to implement', ruleSection(read('docs/EXECUTION_AND_INDEPENDENT_REVIEW.md'), '### 3.2 审查完成与实施交付'), [
+  '接收方独立判断', '当轮面向操作者的答复', '下一次操作者对话', '主动一次询问仍缺的授权',
+  '已有有效授权按约实施', '明确拒绝、撤销或要求暂缓时遵从其决定', '不重复索权'
+]]);
 let failed = 0;
 const ordinaryDelivery = read('04-状态、目标变更与交接规范.md').split('### 6.0.1 交接主快照与材料入口')[1]?.split('### 外部专业职责的续接')[0] || '';
 const ordinaryManual = read('01-操作者操作手册.md');
@@ -1320,6 +1344,25 @@ if (!coreRules.includes('### 用户可见输出契约') ||
 console.log('PASS: explicit prompt outputs have a visible primary-response gate');
 const workflowOverview = read('00-第二代工作流总览.md');
 const riskRules = read('09-自动化授权与风险分级.md');
+const riskLock = riskRules.split('<a id="risk-lock"></a>')[1]?.split('### 低风险')[0] ?? '';
+const riskLockChecks = [
+  [coreRules, '未触发第 2.2 项风险锁时直接执行'],
+  [coreRules, '09-自动化授权与风险分级.md#risk-lock'],
+  [coreRules, '第二次确认须在另行解释后单独取得'],
+  [riskLock, '在提醒后明文表示仍坚持'],
+  [riskLock, '存档可恢复受影响状态'],
+  [riskLock, '操作者坚持不存档'],
+  [riskLock, '第二次明文坚持'],
+  [riskLock, '沿用首次确认'],
+  [riskLock, '原确认不再适用于被撤回的动作'],
+  [riskRules.split('## 4. 自动执行循环')[1] ?? '', '批量同意不能代替对具体风险的明文坚持'],
+];
+for (const [section, requirement] of riskLockChecks) {
+  if (!section.includes(requirement)) {
+    throw new Error('Missing risk lock clause: ' + requirement);
+  }
+}
+console.log('PASS: risk lock text and cross-references (static checks only)');
 if (!coreRules.includes('对执行型指令（包括规则刷新、读取核验、修改、测试、交接、回执和外部动作）') ||
     !coreRules.includes('1. 执行结果：成功 / 执行了一部分 / 失败 / 待确认 / 未执行 / 不适用 / 受阻') ||
     !coreRules.includes('4. 下一步操作建议：只给最推荐的一条，并写明行动方') ||

@@ -36,9 +36,9 @@ Let scripts handle fixed checks so AI does less repetitive work, while preservin
 > [!TIP]
 > **Maintenance status: active.** New workflows, troubleshooting notes, and local tools are added after verification. See the [changelog](CHANGELOG.md) and commit history for the actual record.
 
-## Latest update · 2026-12-11
+## Latest update · 2026-12-14
 
-Scenario 5A carries existing implementation authorization through writing, readback, and validation, with separate checks for review completion and final delivery. Scenario 1E prepares a handoff for the current task without a task-name placeholder. [Change details](CHANGELOG.md)
+When appointing a project lead for the first time, specify the workflow directory and remote URL. Enter “无” (none) if there is no remote. Both sides of a handoff check the latest corrections, pending acceptance checks, and operations in progress to avoid missing or repeating work. If the AI disagrees with a plan, it explains why and offers an alternative, then respects the choice the operator makes after the required confirmations. [Change details](CHANGELOG.md)
 
 ## Start here
 
@@ -167,4 +167,4 @@ Released under the [MIT License](LICENSE).
 
 This project acknowledges the [LINUX DO](https://linux.do/) community and supports sincere, friendly knowledge sharing and exchange.
 
-<!-- README-SOURCE-SHA256: 140e677909aec57f31dabfb0ec5aa9f148ff40995b89bd8f1a3342d7cd985de0 -->
+<!-- README-SOURCE-SHA256: 804bf01d9093f46150089a44420f05c3886ece0a66f6abc59078be715b17f49a -->
