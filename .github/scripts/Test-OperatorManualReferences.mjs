@@ -104,6 +104,91 @@ export function validatePromptRecipients(text) {
   return { status: errors.length ? 'FAIL' : 'PASS', errors, prompts };
 }
 
+// Scope each assertion to its own copy block or to the note a reader sees before it.
+// These are regression sentinels, not a general natural-language permission parser.
+export function checkScenarioBoundaries(manual) {
+  const errors = [], catalog = scenarioCatalog(manual), lines = manual.split(/\r?\n/);
+  const blocks = [...manual.matchAll(/^\x60{3}text\r?\n([\s\S]*?)\r?\n\x60{3}\r?$/gm)];
+  if (blocks.length !== 55) errors.push('check copy-block inventory');
+  for (const block of blocks) {
+    const before = manual.slice(0, block.index).trimEnd().split(/\r?\n/).filter(s => s.trim());
+    const label = before.at(-2) || '';
+    if ((label.includes('直接整段复制') && block[1].includes('【')) ||
+        (label.includes('替换【】') && !block[1].includes('【'))) errors.push('copy label: '+before.at(-1));
+  }
+  const noAdvice = /模型建议|推荐模型|建议模型|推理强度|快速档|标准档|高质量档|极限档|(?:推荐|建议|首选|默认使用).{0,12}(?:GPT-?\d|Astra|Terra|Sol\b|xhigh\b)/i;
+  if (noAdvice.test(manual)) errors.push('model advice');
+  function section(anchor) {
+    const s = catalog.byAnchor.get(anchor);
+    if (!s) { errors.push(anchor); return {}; }
+    const next = [...catalog.byAnchor.values()].find(x => x.line > s.line);
+    const [note, body=''] = lines.slice(s.line-1, next?.line ? next.line-1 : undefined).join('\n').split(/^\x60{3}(?:text)?$/m);
+    const recipient = note.trim().split('\n').at(-1);
+    return {note, recipient, body};
+  }
+  function requireIn(id, value, ...rules) {
+    if (!value || rules.some(re => !re.test(value))) errors.push(id);
+  }
+  for (const id of ['scenario-rule-refresh','scenario-commander-start']) {
+    const {note,body} = section(id);
+    requireIn('reply notice '+id, note, /整段发送还允许/, /可删去/);
+    requireIn('reply grant '+id, body, /^同时授权你按09的同应用回复预授权/m, /明示无需回复或纯确认不启动互答/, /只向实际来源回传/, /不扩大业务、远端或第三方联系权限/);
+  }
+  requireIn('broadcast',section('scenario-project-rule-broadcast').body,/广播排除对象/,/每批最多5个/,/未确认不重发/);
+  const incoming = section('scenario-commander-takeover');
+  requireIn('new recipient',incoming.recipient,/^发送对象：正在接收本次正式交接的新总指挥窗口。$/);
+  requireIn('stop old',incoming.body,/确认并停止旧总指挥的调度/);
+  requireIn('feedback recipient',section('scenario-review-pair-feedback').recipient,/^发送对象：当前工作项的执行AI窗口。$/);
+  requireIn('handoff stop',section('scenario-handoff-triage').body,/只有我明确要求收口后交接且预检通过/,/其余情况不生成 .final-\*/);
+  requireIn('incremental',section('scenario-incremental-collaboration-queue').body,/恢复可靠截点则继续增量/,/仅在授权覆盖全量范围及相应动作时转/,/未闭环旧账/);
+  const increment = section('scenario-incremental-collaboration-queue');
+  requireIn('incremental note',increment.note,/记录失效或出现矛盾先核查恢复/);
+  requireIn('review-only',section('scenario-handle-pr').body,/只问含义时核原评论/,/不进入下方审阅取证/);
+  const publish = section('scenario-local-to-remote').body || '';
+  requireIn('no delete',publish,/最小路线；不包括合并、请求正式审查、Tag、Release、部署或删除。/);
+  if (/(?:同时|也)?(?:允许|授权|可以|直接|执行)(?:我|你)?删除远端/.test(publish)) errors.push('extra delete');
+  const goal = section('scenario-goal-template');
+  requireIn('quota notice',section('scenario-goal-mode').note,/读不到额度时默认安全收口/);
+  requireIn('quota opt-in',goal.body,/仅当我另外明确授权“当无法查看额度时，允许忽略依赖额度读数的停止项”/,/没有这项许可时，按原额度保护约定安全收口/);
+  if (/默认(?:授权|允许|跳过)/.test((goal.body || '').split('十一、额度保护').at(-1))) errors.push('default quota exception');
+  const pe = manual.split('#### Pe1-(b)：')[1]?.split('#### Pe1-(c)：')[0] || '';
+  requireIn('profile owner',manual.split('#### Pe1-(b)：')[0].split('#### Pe1-(a)：')[0],/仅同一规则根已核实的唯一画像写者可合并/);
+  requireIn('profile disable',pe.split('\x60\x60\x60text')[1]?.split('\x60\x60\x60')[0],/非写者不修改共享记录/,/本窗口已停、根级状态待同步/);
+  return errors;
+}
+
+function testScenarioBoundaries(manual) {
+  assert.deepEqual(checkScenarioBoundaries(manual), []);
+  const mutations = [
+    ['正在接收本次正式交接的新总指挥窗口。','准备移交工作的旧总指挥窗口。','new recipient'],
+    ['当前工作项的执行AI窗口。','本工作项独立审查AI窗口。','feedback recipient'],
+    ['其余情况不生成','其余情况仍生成','handoff stop'],
+    ['最小路线；不包括合并','最小路线；也授权删除远端分支，不包括合并','no delete'],
+    ['仅当我另外明确授权','默认授权','quota opt-in'],
+    ['读不到额度时默认安全收口','读不到额度可直接继续','quota notice'],
+    ['每批最多5个','每批不限','broadcast'],
+    ['记录失效或出现矛盾先核查恢复','中断立即转全量','incremental note'],
+    ['不进入下方审阅取证','必须进入下方审阅取证','review-only'],
+    ['恢复可靠截点则继续增量','中断必转全量','incremental'],
+    ['仅同一规则根已核实的唯一画像写者可合并','各项目总指挥直接写','profile owner'],
+    ['非写者不修改共享记录','非写者也修改共享记录','profile disable'],
+    ['# 第二代工作流操作者操作手册','# 第二代工作流操作者操作手册\n推荐使用 GPT-9','model advice'],
+  ];
+  for (const [from,to,id] of mutations) {
+    const mutated = manual.replaceAll(from,to);
+    assert.notEqual(mutated, manual, id);
+    assert(checkScenarioBoundaries(mutated).includes(id), id);
+  }
+  let start=0;
+  for (const id of ['scenario-rule-refresh','scenario-commander-start']) {
+    const i=manual.indexOf('同时授权你按09', start);
+    assert(i >= 0, id);
+    assert(checkScenarioBoundaries(manual.slice(0,i)+manual.slice(i+6)).includes('reply grant '+id), id);
+    start=i+1;
+  }
+  return mutations.length+2;
+}
+
 export function synchronizeOperatorManual(originalText, editedText, metadata) {
   // Validate the pre-edit pair first: a new body cannot self-certify an old binding.
   const originalCatalog = scenarioCatalog(originalText);
@@ -459,7 +544,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const ruleRoot = path.join(root, '总指挥工作流/第二代总指挥的工作模式');
   const manual = fs.readFileSync(path.join(ruleRoot, '01-操作者操作手册.md'), 'utf8');
   const manualMetadata = JSON.parse(fs.readFileSync(path.join(ruleRoot, 'templates/OPERATOR_MANUAL_REFERENCES.json'), 'utf8'));
-  const catalog = scenarioCatalog(manual), testCount = selfTests(); let total = 0, failures = 0;
+  const catalog = scenarioCatalog(manual), testCount = selfTests(), boundaryTests = testScenarioBoundaries(manual); let total = 0, failures = 0;
   const docs = ['01-操作者操作手册.md', '02-总指挥核心规则.md', '04-状态、目标变更与交接规范.md', 'docs/AUTOMATED_TESTING_LESSONS.md', 'docs/EXECUTION_AND_INDEPENDENT_REVIEW.md'];
   for (const name of docs) {
     const text = fs.readFileSync(path.join(ruleRoot, name), 'utf8');
@@ -469,5 +554,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const recipients = validatePromptRecipients(manual);
   if (recipients.status !== 'PASS') { failures++; for (const error of recipients.errors) console.error(`FAIL ${error}`); }
   if (failures) process.exitCode = 1;
-  else console.log(`Operator manual references: PASS (${catalog.byAnchor.size} meanings, ${total} current references, ${docs.length} documents, ${testCount} mutation checks, ${recipients.prompts} labeled prompts)`);
+  else console.log(`Operator manual references: PASS (${catalog.byAnchor.size} meanings, ${total} current references, ${docs.length} documents, ${testCount} mutation checks, ${recipients.prompts} labeled prompts, ${boundaryTests} boundary mutations)`);
 }

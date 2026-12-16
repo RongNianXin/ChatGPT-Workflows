@@ -678,7 +678,7 @@ function Test-PublicUsageCasePrivacyContract {
     $casePath = Join-Path $ruleRoot 'docs/ANONYMIZED_USAGE_CASE_STUDY.md'
 
     $strategy = Get-Content -LiteralPath $strategyPath -Raw -Encoding utf8
-    foreach ($phrase in @('严重错配才提示', '先完成已授权任务，再在原最终回复末尾', '不用两分钟等待', 'Token、费用分别使用同一单位计算', '场景 1D：新候选接收')) {
+    foreach ($phrase in @('确认能力缺口', '未获明确授权不调整', '不用两分钟等待', 'Token、费用分别使用同一单位计算', '模型、推理强度和速度由操作者决定')) {
         if (-not $strategy.Contains($phrase)) { throw "Model/resource contract missing: $phrase" }
     }
     $review = Get-Content -LiteralPath $reviewPath -Raw -Encoding utf8

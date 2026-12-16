@@ -509,7 +509,7 @@ checks.push(['execution, wall and platform clocks remain separate with bounded c
 checks.push(['new cycle cannot repeat exhausted failed methods', goalBudget, ['操作者明确批准新工作周期的目标与预算后', '保留上周期记录及关联', '不因周期预算更新获准重复旧失败方法', '硬上限不得绕过']]);
 checks.push(['manual step pauses only dependent work', read('01-操作者操作手册.md'), ['只暂停依赖该问题的步骤', '没有安全且有意义的已授权工作可继续时才收口', '总预算到限按各自规则停止']]);
 checks.push(['prompt language review stays in the existing workflow', read('06-复盘与优化规则.md'), ['文档质量检查并入现有生成、验证和审查流程，不新增审批层', '谁执行、执行什么、针对什么对象、在什么条件下执行', '作者从操作者角度完整读一遍实际复制块', '润色没有改变权限、停止条件和验证义务', '不能证明语言正确']]);
-checks.push(['unavailable quota opt-out is explicit and scoped', `${read('01-操作者操作手册.md')}\n${read('05-模型选择与资源策略.md')}`, ['当无法查看额度时，允许忽略依赖额度读数的停止项', '不能仅因API登录或读取失败推定已有许可', '没有这项许可时，按原额度保护约定安全收口', '不新增费用或高资源权限', '不把缺失期间的用量记为零', '额度读取失败时按上面的明确许可处理，不因此单独停止']]);
+checks.push(['unavailable quota opt-out is explicit and scoped', `${read('01-操作者操作手册.md')}\n${read('05-模型选择与资源策略.md')}`, ['当无法查看额度时，允许忽略依赖额度读数的停止项', '不能仅因API登录或读取失败推定已有许可', '没有这项许可时，按原额度保护约定安全收口', '不新增费用或高资源权限', '不把缺失期间的用量记为零', '读不到额度时默认安全收口']]);
 checks.push(['quota direction and reset preserve task budget', read('05-模型选择与资源策略.md'), ['usedPercent', '100-usedPercent', 'rateLimitsByLimitId', 'windowDurationMins', 'resetsAt', '禁止取绝对差', '已用22%→42%等于剩余78%→58%', '剩余22%→100%不构成78个百分点消耗', '不把不同池差值相加', '不能清零预算', '新观测段不重复计算此前增量', '重置间未采到的消耗记 `UNKNOWN`', '已知累计已到限仍停止', '有限数值必须在0至100范围内']]);
 checks.push(['quota inspection preserves fixed epoch and recovery boundaries', read('05-模型选择与资源策略.md'), ['Inspect-QuotaProtection.mjs', '固定锚点不能随相邻读数滑移', '同时间不同读数', '恢复必须提供原 `nextState`', '不得用初始化清零', '`nextState:null` 不覆盖旧可靠状态', '数值归一、比较及累计统一到小数点后9位', '不能覆盖可核到限、冻结、权限或其他停止门', '省略账号/池的终点不能写成这些字段也已直接核到']]);
 checks.push(['Goal quality gates calibrate early and pause only dependent work', read('02-总指挥核心规则.md'), ['### Goal质量反馈节点', '大量迭代前校准质量', '不固定每轮问人', '确需人的判断才转2E', '等待标签不证明平台暂停', '必需验收未满足不complete', '累计预算与终止交付仍按05']]);
@@ -1110,7 +1110,10 @@ const delegationSections = documents => ({
 });
 const delegationRequirements = [
   ['direct work precedes delegation', 'selection', '当前实例配合已有工具能完成并验证时直接处理'],
-  ['complexity and role selection do not create agents', 'selection', '复杂度只触发评估，角色或Skill选择不自动创建实例'],
+  ['roles do not create agents and complex tasks require separate acceptance', 'selection', '角色或Skill选择不自动创建实例，复杂任务须落实本节的独立规划和独立终验'],
+  ['planning before exchange', 'selection','双方成稿前不交换草稿或结论'],
+  ['acceptance independent of design and execution', 'selection','必须另由未参与本工作项规划和实施的独立子 Agent 只读验收'],
+  ['incomplete acceptance cannot sign off', 'selection','独立终验未通过不得宣称复杂任务验收完成'],
   ['reuse requires relevant context and independence', 'selection', '上下文仍有效、职责权限适合且满足独立性时优先复用'],
   ['unrelated work starts fresh only after the need gate', 'selection', '目标无关且旧上下文无益时优先新建'],
   ['reuse exceptions need an effective baseline', 'selection', '旧实例有大量相关且有效基线、职责权限适合且无独立性冲突'],
@@ -1423,15 +1426,32 @@ if (!bilateralRoute?.startsWith('进入 4I 方案') ||
   process.exit(1);
 }
 console.log('PASS: bilateral integration routes to 4I with legacy compatibility');
-const modelSuggestions = read('01-操作者操作手册.md').split(/\r?\n/).filter(line => line.includes('**模型建议：**'));
-const tiers = ['快速档', '标准档', '高质量档', '极限档'];
-const brandedSuggestions = modelSuggestions.filter(line => /GPT-\d|Luna|Sol|Astra|Terra/.test(line));
-const tierlessSuggestions = modelSuggestions.filter(line => !tiers.some(t => line.includes(t)));
-if (modelSuggestions.length < 40 || brandedSuggestions.length || tierlessSuggestions.length) {
-  console.error(`FAIL: model suggestions must use neutral tiers without brand names (${modelSuggestions.length} found, ${brandedSuggestions.length} branded, ${tierlessSuggestions.length} missing tier)`);
-  process.exit(1);
+const assertOperatorChoice = (manual, strategy, protocol) => {
+  if (/模型建议|快速档|标准档|高质量档|极限档|档位映射表|场景起步表/.test(manual+strategy) ||
+      !strategy.includes('模型、推理强度和速度由操作者决定') ||
+      !protocol.includes('模型配置由操作者决定')) throw new Error('Scenario model choice must remain with the operator');
+};
+assertOperatorChoice(read('01-操作者操作手册.md'),resourcePolicy,reviewProtocol);
+console.log('PASS: scenario templates leave configuration to operators');
+// Cross-document regressions: inspect each governing paragraph in isolation.
+const guardedParagraphs = [
+  ['00-第二代工作流总览.md', '协作队列增量推进与覆盖核账', '仅当授权覆盖全量范围和动作才转全量'],
+  ['04-状态、目标变更与交接规范.md', '增量结束核账属于本轮任务', '仅当授权覆盖全量范围和动作才转全量'],
+  ['07-总指挥交接记录模板.md', '若快照或游标不可靠', '仅当授权覆盖全量范围和动作才转全量'],
+  ['09-自动化授权与风险分级.md', '全量推进建立可靠协作队列快照', '仅当授权覆盖全量范围和动作才转全量'],
+  ['02-总指挥核心规则.md', '每轮增量推进必须内置', '只有当前授权明确覆盖全量范围和动作才切换全量推进'],
+  ['05-模型选择与资源策略.md', '复杂任务的独立规划与终验', '只有额外分派才须证明'],
+  ['02-总指挥核心规则.md', '单项决断不重复派发', '独立规划和终验仍须执行'],
+];
+for (const [file, marker, required] of guardedParagraphs) {
+  const paragraphs = read(file).split(/\r?\n/).filter(line=>line.includes(marker));
+  const valid = line => line.includes(required) && !/必须退回全量|自动切换全量推进|无须授权即可全量|可免终验/.test(line);
+  if (paragraphs.length !== 1 || !valid(paragraphs[0]) ||
+      valid(paragraphs[0].replace(required, required.includes('全量') ? '必须退回全量' : '可免终验'))) {
+    throw new Error('Authority or independent acceptance contract: '+file+' / '+marker);
+  }
 }
-console.log(`PASS: model suggestions use neutral tiers (${modelSuggestions.length} scenarios)`);
+console.log('PASS: incremental fallback and independent acceptance across seven paragraphs');
 const v3SourceRef = schema.allOf?.find(rule => rule.if?.properties?.schema_version?.const === 3)?.then?.properties?.sources?.additionalProperties?.$ref;
 const authoritySchema = schema.allOf?.find(rule => rule.if?.properties?.schema_version?.const === 5);
 if (schema.properties.schema_version.enum.join(',') !== '3,4,5' || schema.properties.authority_recovery?.$ref !== '#/$defs/transition' || !authoritySchema?.then?.required?.includes('authority_recovery') || authoritySchema.then.properties.handoff_phase.const !== 'AUTHORITY_RECOVERY_COMPLETED' || !authoritySchema.else?.not) throw new Error('Schema5 must isolate explicit authority completion and exclude its evidence from ordinary seals');

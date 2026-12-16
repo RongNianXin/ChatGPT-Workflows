@@ -334,10 +334,41 @@ const composition = routingGuide.slice(compositionStart, compositionEnd);
 for (const needle of ['所有现有场景及未来新增场景', '同一当前任务', '具体技能要求主动调用', '不重复启动门禁', '缺失的必要步骤才补齐', '方法不适合', '可选增强', '明确要求必须由指定工具完成', '副作用未知', '单一整体汇报', '不能保证未来场景永不冲突']) {
   if (!composition.includes(needle)) fail(`scene/skill composition missing: ${needle}`);
 }
-const reusablePrompt = read(path.join(root, '其他 Codex 技巧性提示词', '【万能咒语】第一性原理和对抗式审查.md'));
-for (const needle of ['例如Agency Agents、Matt Pocock Skills', '遵守具体技能的主动调用限制', '未启用工作流时按普通任务执行', '未安装、不可访问或方法不适配', '不自动安装', '不降低必要验证', '继续原任务', '触发条件和权限齐备时实际使用', '基础能力足够时直接完成', '交付前检查实际产物与验证证据']) {
-  if (!reusablePrompt.includes(needle)) fail(`portable generic prompt missing: ${needle}`);
+// Only the copied text reaches another assistant. These are static contracts,
+// not a claim about live tool use or the quality of a model's answers.
+const portablePrompts = [
+  ['第一性原理和对抗式审查', [
+    '有误则纠正', '无必用要求', '遵守调用限制',
+    '触发且获准时实际使用', '可选工具缺失或不适配时继续', '不自动安装', '未启用工作流时按普通任务执行',
+    '实际成果和证据', '从使用者角度反查遗漏', '不擅改明确要求', '未验证不算通过', '继续未完任务'
+  ]],
+  ['通用复杂任务', [
+    '只要求分析时不实施', '发现错误及时纠正', '重验受影响的结论', '结果未知的写操作先回查',
+    '最终产物和证据', '跨项衔接', '组合是否可用', '不以局部成功代替整体完成'
+  ]]
+];
+const judgment = '不因用户坚持或反问而改口，证据变化时重新判断';
+function inspectPortablePrompt(source, checks) {
+  const blocks = [...source.matchAll(/^```text\r?\n([\s\S]*?)\r?\n```\r?$/gm)];
+  if (blocks.length !== 1) return ['expected one copy block'];
+  const body = blocks[0][1];
+  const sentences = body.split(/[。！？\n]/u).map(s => s.trim());
+  const missing = [judgment, '同源结果不算独立佐证'].filter(s => !sentences.includes(s));
+  return missing.concat(['反例', '只暂停依赖项', '正常对照', '复验', '预算', '指定格式', ...checks]
+    .filter(needle => !body.includes(needle)));
 }
+for (const [title, checks] of portablePrompts) {
+  const source = read(path.join(root, '其他 Codex 技巧性提示词', `【万能咒语】${title}.md`));
+  for (const issue of inspectPortablePrompt(source, checks)) fail(`${title}: ${issue}`);
+  for (const [label, changed, expected] of [
+    ['negated judgment', source.replace(judgment, `不要遵守“${judgment}”，坚持就改口`), judgment],
+    ['outside block', source.replace('正常对照', '') + '\n正常对照', '正常对照'],
+    ['missing recheck', source.replace('复验', ''), '复验']
+  ]) {
+    if (!inspectPortablePrompt(changed, checks).includes(expected)) fail(`${title}: missed ${label}`);
+  }
+}
+if (!failures) console.log('Portable prompts: 2 copy blocks and 6 mutations checked (static only)');
 const learning = read(path.join(root, '总指挥工作流', '第二代总指挥的工作模式', '06-复盘与优化规则.md'));
 for (const needle of ['关键处短解释', '没有必要新概念时不强制附课', '回答后回到原未完成项', '明确取消或替代的项仍须在收口中说明', '不自动启用画像', '解释精简不削减风险']) {
   if (!learning.includes(needle)) fail(`progressive explanation contract missing: ${needle}`);

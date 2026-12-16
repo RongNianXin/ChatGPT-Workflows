@@ -1,5 +1,17 @@
 # 变更记录
 
+## 2026-12-16 第二代场景与复杂任务独立验收
+
+模型与推理强度由操作者决定。简化操作说明，标明接入时的有限回信授权，保留独立广播入口。统一交接、增量恢复、画像写权及额度例外。复杂任务先分别规划再核对，交付前由未参与规划和实施的独立子 Agent 验收。新增针对角色、权限与停止条件的反向样例。中英文首页同步更新。独立复验、手册引用与离线契约检查已通过。未做真实转权或跨模型效果对照。提交前检查及远端结果以本次提交和对应 CI 记录为准。
+
+Operators choose their model and reasoning settings. The guide clarifies reply permissions, handoffs, recovery and quota limits. Complex tasks require independent planning and a separate final review. Both homepages were updated. Independent review, manual references and offline contract checks passed. Live handoffs and cross-model behavior were not tested. See the commit and CI run for release checks.
+
+## 2026-12-16 通用提示词与复杂任务验收
+
+日常模板精简工具选择，补充反证、按新证据改判和从实际使用中查漏。复杂任务模板可独立使用，聚焦多项成果衔接、需求变化后复验和避免重复写入。两份复制框与六项变异检查已在本地通过。未进行跨模型效果对照。
+
+The everyday prompt shortens tool guidance and asks for counterexamples, evidence-based revisions, and checks from the user's perspective. The standalone complex-task prompt covers integration, retesting after changes, and avoiding duplicate writes. Both copy blocks and six mutation checks passed locally. Cross-model behavior remains untested.
+
 ## 2026-12-14 文档与治理｜方案异议与自然语言入规
 
 规则版本 2026-12-14.5。02 第 10 节补充异议的依据、替代方案及操作者最终取舍，沿用 09 的分级确认，避免反复劝阻。06 第 2 节将口语指令的反例核对、改写与原意回读并入已有审查。验收覆盖坚持原方案、必要审批、偏好强度和固定文本。真实跨窗口执行效果待观察。
