@@ -14,6 +14,11 @@ import { verifyHandoffCandidate } from './Verify-Handoff-Candidate.mjs';
 import { readReceiverProjection, verifyReceiverReadiness } from './Receiver-Readiness.mjs';
 import { captureTransactionWorkspace } from './HandoffTransactionWorkspace.mjs';
 
+import { enterSyntheticSuite } from './SyntheticTestRuntime.mjs';
+// Imported fixtures and explicit crash children belong to their existing parent.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv[2] !== '--crash-child') {
+  await enterSyntheticSuite(import.meta.url, { timeoutMs: 3 * 60 * 60 * 1000 });
+}
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const workflowRoot = path.join(root, '总指挥工作流/第二代总指挥的工作模式');
 const manifestPath = path.join(workflowRoot, '规则刷新manifest.json');
@@ -36,6 +41,8 @@ function sourceRecord(pathRef, bytes, stamp) {
 
 export function fixture({ external = false, alias = false, historicalLoading = false, faultPredecessor = false, jsonContract = false, independentPlan = false, missingProgress = false, contractPointerOnly = false } = {}) {
   const base = path.join(temp, String(++serial));
+  if (serial > 1) process.send?.({ type: 'test-milestone' });
+  console.log('START: receiver fixture ' + serial);
   const sourceRoot = path.join(base, 'source');
   const sealDirectory = faultPredecessor ? path.join(sourceRoot, '.control/seals') : path.join(base, 'seals');
   fs.mkdirSync(sourceRoot, { recursive: true });

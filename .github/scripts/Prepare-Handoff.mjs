@@ -589,7 +589,7 @@ export function handoffReceptionRoute(seal) {
   };
 }
 
-function canonicalTakeoverPrompt(ruleRoot) {
+export function canonicalTakeoverPrompt(ruleRoot) {
   const manual = fs.readFileSync(path.join(ruleRoot, '01-操作者操作手册.md'), 'utf8');
   const section = manual.split('<a id="scenario-commander-takeover"></a>')[1]?.split('<a id="scenario-ordinary-handoff"></a>')[0];
   const prompts = [...(section ?? '').matchAll(/```text\r?\n([\s\S]*?)\r?\n```/g)];

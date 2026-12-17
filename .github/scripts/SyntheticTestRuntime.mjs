@@ -11,6 +11,28 @@ const positive = (value, label) => {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error('Invalid ' + label);
   return value;
 };
+// The 117-case batch owns a separate budget. Filtered diagnostics and
+// individual workers keep the previous ceiling and cleanup reserve.
+export const authoritySuiteBudget = filtered => filtered ? 1800000 : 3600000;
+export const authorityWorkerBudget = left => Math.max(0, Math.min(1800000, left) - 10000);
+
+// Monotonic milestones only. A heartbeat, repeated line or sibling cannot
+// extend the current wait. This is an observation trigger, not a timeout.
+export function progressWatch(start, interval = 600000) {
+  let high = 0, since = start, warned = false;
+  return {
+    advance(count, now) {
+      if (!Number.isSafeInteger(count) || count <= high) return;
+      high = count; since = now; warned = false;
+    },
+    due(now) {
+      if (warned || now - since < interval) return false;
+      warned = true;
+      return true;
+    }
+  };
+}
+
 // Synchronous handoff cases can spend minutes inside Git before returning.
 export function runTimedCase(name, run) {
   const start = performance.now();
@@ -121,7 +143,19 @@ function createRuntime(artifacts, timeoutMs) {
       windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe', ...(options.ipc ? ['ipc'] : [])] });
     owned.add(child);
-    let reminder;
+    let reminder, reviewTimer, milestones = 0;
+    const watch = progressWatch(performance.now());
+    if (options.ipc) {
+      reviewTimer = setInterval(() => {
+        if (!done && !closing && watch.due(performance.now()))
+          console.warn('NO_PROGRESS_REVIEW 600s | ' + path.basename(options.suite || command) +
+            ' | 核实当前用例和独立证据，保存断点，改走等价路径或先做无依赖工作。不要重复启动、跳过必验或重放写入。');
+      }, 5000);
+      child.on('message', m => {
+        if (m?.type === 'test-milestone') watch.advance(++milestones, performance.now());
+        if (m?.type === 'test-progress') watch.advance(m.completed, performance.now());
+      });
+    }
     if (options.ipc) child.on('message', m => {
       if (m?.type !== 'test-progress' || done || closing) return;
       clearInterval(reminder);
@@ -135,7 +169,7 @@ function createRuntime(artifacts, timeoutMs) {
     });
     let done = false, closing = false, primary = null, stdoutChunks = [], stderrChunks = [], bytes = 0;
     const finish = (status, signal, cleanup = null) => {
-      if (done) return; done = true; clearTimeout(timer); clearInterval(reminder);
+      if (done) return; done = true; clearTimeout(timer); clearInterval(reminder); clearInterval(reviewTimer);
       const result = { status: primary ? null : status, signal, error: primary?.message || null,
         stdout: Buffer.concat(stdoutChunks).toString('utf8'), stderr: Buffer.concat(stderrChunks).toString('utf8'), cleanup, evidence: directory };
       fs.writeFileSync(path.join(directory, 'result.json'), JSON.stringify({ ...result, stdout: undefined, stderr: undefined }));
@@ -195,7 +229,7 @@ export async function enterSyntheticSuite(suiteUrl, { timeoutMs = 120000 } = {})
   const artifacts = makeArtifacts(file), runtime = createRuntime(artifacts, timeoutMs);
   const config = Buffer.from(JSON.stringify({ file, artifacts, timeoutMs })).toString('base64url');
   const result = await runtime.runNode([self, '--synthetic-worker', config, ...process.argv.slice(2)],
-    { cwd: process.cwd(), timeoutMs, ipc: true, liveOutput: true });
+    { cwd: process.cwd(), timeoutMs, ipc: true, suite: file, liveOutput: true });
   if (result.error) console.error(result.error + '; evidence: ' + result.evidence);
   process.exit(result.error ? 1 : (result.status ?? 1));
 }

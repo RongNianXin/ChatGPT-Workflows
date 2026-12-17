@@ -4,6 +4,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { enterSyntheticSuite, runTimedCase } from './SyntheticTestRuntime.mjs';
+
+await enterSyntheticSuite(import.meta.url, { timeoutMs: 3 * 60 * 60 * 1000 });
 import { appendSeal, prepareTransition, verifyChain } from './HandoffSeal.mjs';
 import { readGitWorkspaceBaseline } from './Prepare-Handoff.mjs';
 import { verifyHandoffCandidate } from './Verify-Handoff-Candidate.mjs';
@@ -30,7 +33,12 @@ const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const ruleBaseline = { rule_version: manifest.rule_version, manifest_sha256: sha256(fs.readFileSync(manifestPath)) };
 let event = 0;
 let passed = 0;
-const check = (name, run) => { run(); passed++; console.log(`PASS: ${name}`); };
+const check = (name, run) => {
+  runTimedCase(name, run);
+  passed++;
+  console.log('PASS: ' + name);
+  process.send?.({ type: 'test-progress', label: 'Verify-Handoff-Candidate', completed: passed, total: 74 });
+};
 const sources = {};
 const internalSources = {};
 const indexRef = 'control/status_index.md';

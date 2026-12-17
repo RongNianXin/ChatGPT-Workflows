@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { enterSyntheticSuite, syntheticGitEnvironment } from './SyntheticTestRuntime.mjs';
+import { enterSyntheticSuite, syntheticGitEnvironment, progressWatch, authoritySuiteBudget, authorityWorkerBudget } from './SyntheticTestRuntime.mjs';
 
 const synthetic = await enterSyntheticSuite(import.meta.url, { timeoutMs: 45000 });
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -10,6 +10,30 @@ const checks = [];
 async function check(name, run) {
   await run(); checks.push(name); console.log('PASS: ' + name);
 }
+await check('inactivity is scoped, monotonic and advisory', () => {
+  const a = progressWatch(0), b = progressWatch(0);
+  assert.equal(a.due(599999), false);
+  b.advance(1, 599999);
+  a.advance(0, 599999);
+  assert.equal(a.due(600000), true);
+  assert.equal(a.due(600001), false);
+  assert.equal(b.due(600000), false);
+  a.advance(2, 700000);
+  a.advance(2, 900000);
+  a.advance(1, 1299999);
+  assert.equal(a.due(1299999), false);
+  assert.equal(a.due(1300000), true);
+});
+await check('authority aggregate, case cap and cleanup reserve are independent', () => {
+  assert.equal(authoritySuiteBudget(true), 1800000);
+  const full = authoritySuiteBudget(false);
+  assert.equal(full, 3600000);
+  assert.equal(authorityWorkerBudget(full), 1790000);
+  assert.equal(authorityWorkerBudget(full - 1790000), 1790000);
+  assert.equal(authorityWorkerBudget(50000), 40000);
+  assert.equal(authorityWorkerBudget(10000), 0);
+  assert.equal(authorityWorkerBudget(9000), 0);
+});
 const fixture = fs.mkdtempSync(path.join(synthetic.artifacts, 'small-fixture-'));
 const hashState = directory => fs.readdirSync(directory).sort().map(name => [name, fs.readFileSync(path.join(directory, name), 'utf8')]);
 

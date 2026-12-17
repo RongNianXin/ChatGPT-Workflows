@@ -16,8 +16,9 @@ import { planAuthorityRecovery, recoverCommanderAuthority, rollbackCommanderAuth
 import { verifyHandoffCandidate } from './Verify-Handoff-Candidate.mjs';
 import { adoptReceiverState, deriveReceiverAdoption } from './Receiver-State-Adoption.mjs';
 import { fixture as receiverFixture } from './Test-Receiver-State-Adoption.mjs';
-import { enterSyntheticSuite } from './SyntheticTestRuntime.mjs';
-const synthetic = await enterSyntheticSuite(import.meta.url, { timeoutMs: 1800000 });
+import { enterSyntheticSuite, authoritySuiteBudget, authorityWorkerBudget } from './SyntheticTestRuntime.mjs';
+const suiteBudget = authoritySuiteBudget(process.argv.length !== 2);
+const synthetic = await enterSyntheticSuite(import.meta.url, { timeoutMs: suiteBudget });
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), cache = path.join(root, '.codex-manual-cache');
 assert.equal(synthetic.runSync('git', ['-C', root, 'check-ignore', '--quiet', '--', '.codex-manual-cache/authority-test']).status, 0);
@@ -1516,10 +1517,15 @@ if (process.argv.length === 2) {
   const parallelCases = names.filter(name => !cliCases.includes(name));
   const waiting = new Set(), failures = [];
   async function runCase(name) {
+    const timeoutMs = authorityWorkerBudget(synthetic.remaining(suiteBudget));
+    if (!timeoutMs) {
+      failures.push('Batch cleanup reserve reached before starting ' + name);
+      return;
+    }
     waiting.add(name);
     progress([...waiting].join('、'));
     const result = await synthetic.runNode([fileURLToPath(import.meta.url), '--only-check', name], {
-      timeoutMs: Math.max(1, synthetic.remaining(1800000) - 10000)
+      timeoutMs
     });
     waiting.delete(name);
     // Nested assertions can print their own PASS lines. Only the final

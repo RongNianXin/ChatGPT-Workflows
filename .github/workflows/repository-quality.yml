@@ -36,4 +36,4 @@ jobs:
 
       - name: Run repository checks
         shell: pwsh
-        run: ./.github/scripts/Test-Repository.ps1
+        run: ./.github/scripts/Test-Repository.ps1 -Mode Full -DedicatedFullTest

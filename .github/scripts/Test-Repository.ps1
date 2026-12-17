@@ -4,14 +4,18 @@ param(
     [string[]]$AdditionalPaths = @(),
     # Requires an already installed Playwright and Edge; never installs dependencies.
     [switch]$IncludeBrowserTests,
-    # Full remains the default for CI and callers that have not opted into selection.
+    # Full is selected by default. Starting it requires a dedicated invocation.
     [ValidateSet('Full', 'Auto')][string]$Mode = 'Full',
     # Report selection only; this does not run or certify any checks.
     [switch]$PlanOnly,
     # Run the full-suite prerequisites without starting the remaining checks.
     [switch]$PreflightOnly,
     # Use an existing interpreter for the synthetic thread locator check.
-    [string]$PythonExecutable
+    [string]$PythonExecutable,
+    # Only binds a completed diff review. Unknown or runtime changes still require Full.
+    [ValidatePattern('^[0-9a-f]{64}$')][string]$ContractReviewSha256,
+    # Caller has arranged this specific full run. Never infer this from CI or prior runs.
+    [switch]$DedicatedFullTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1441,6 +1445,7 @@ function Invoke-TimedRepositoryCheck {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $result = 'FAIL'
     Write-Host "Validation start: $Name"
+    Write-Host "Started UTC $([DateTime]::UtcNow.ToString('o'))"
     try {
         & $Check
         $result = 'PASS'
@@ -1485,6 +1490,7 @@ function Test-FullRepositoryPreflight {
 $validationSelection = @{ profile = 'Full'; reason = 'Explicit/default full validation' }
 $selectionArgs = @((Join-Path $PSScriptRoot 'Inspect-RepositoryValidationScope.mjs'))
 if ($AdditionalPaths.Count) { $selectionArgs += '--additional-files' }
+if ($ContractReviewSha256) { $selectionArgs += "--review=$ContractReviewSha256" }
 $selectionText = & node @selectionArgs
 if ($LASTEXITCODE -ne 0) { throw '无法判定验证范围；未执行验收。' }
 $observedSelection = $selectionText | ConvertFrom-Json
@@ -1492,35 +1498,63 @@ if ($observedSelection.profile -eq 'Blocked') { throw $observedSelection.reason 
 if ($Mode -eq 'Auto' -and -not $IncludeBrowserTests -and -not $PreflightOnly) {
     $validationSelection = $observedSelection
 }
+if ($ContractReviewSha256 -and ($validationSelection.profile -ne 'Contracts' -or
+    $validationSelection.candidate_sha256 -cne $ContractReviewSha256 -or !$validationSelection.review_paths.Count)) {
+    throw '复核摘要与当前待验范围不符，请重新核对差额。'
+}
+if ($validationSelection.profile -notin @('Navigation','Contracts','Full')) { throw '无法识别检查范围，未开始验证。' }
 if ($PlanOnly) {
-    $validationSelection | ConvertTo-Json -Depth 5
+    $validationSelection | Add-Member -NotePropertyName dedicated_full_test_required -NotePropertyValue ($validationSelection.profile -eq 'Full') -PassThru |
+        ConvertTo-Json -Depth 5
     return
+}
+if ($validationSelection.profile -eq 'Full' -and !$PreflightOnly -and !$DedicatedFullTest) {
+    throw 'FULL_TEST_PENDING  尚未开始全面测试。用 -Mode Auto -PlanOnly 查看范围。请先安排单独测试，确认当前没有重要或紧急任务并获准后再加 -DedicatedFullTest。'
 }
 # Fail before expensive suites when the requested browser dependency is absent.
 if ($IncludeBrowserTests) { Test-SessionDeskBrowserRegressions -PreflightOnly }
 Write-Host ("Validation profile: {0}; {1}" -f $validationSelection.profile, $validationSelection.reason)
-if ($validationSelection.profile -eq 'Navigation') {
+if ($validationSelection.profile -in @('Navigation','Contracts')) {
     Test-RepositoryPathPortability
     Test-MarkdownFiles
     Test-BilingualReadmes
     Test-PowerShellFiles
     Test-CommanderRuleVersion
+    if ($validationSelection.profile -eq 'Contracts') {
+        Test-CommanderDurableWorkflowContract
+        Test-CommanderBoundedExecutionCases
+        Test-CommanderIndependentReviewRoutingCases
+        Test-PublicUsageCasePrivacyContract
+        Test-CommanderNextActionConvergenceCases
+        Test-CommanderContinuityRoutingCases
+        Test-TextFlowchartTemplateContract
+        Test-LocalProfilePrivacyBoundary
+        Test-ExplicitAttachmentBoundary
+        foreach ($gate in @('Test-HandoffIdentity.mjs','Test-Inspect-QuotaProtection.mjs','Test-Inspect-PrReviewPayload.mjs')) {
+            & node (Join-Path $PSScriptRoot $gate)
+            if ($LASTEXITCODE -ne 0) { throw "契约验收失败：$gate" }
+        }
+    }
     foreach ($suite in @('Test-RepositoryValidationScope.mjs', 'Test-OperatorManualReferences.mjs',
         'Test-WorkflowRefreshContract.mjs', 'Test-Inspect-RuleRefresh.mjs', 'Test-OperatorManualExternalEntries.mjs')) {
         & node (Join-Path $PSScriptRoot $suite)
-        if ($LASTEXITCODE -ne 0) { throw "导航范围验收失败：$suite" }
+        if ($LASTEXITCODE -ne 0) { throw "本地范围验收失败：$suite" }
     }
     $capture = & node (Join-Path $PSScriptRoot 'Inspect-RuleRefresh.mjs') --mode pinned
     if ($LASTEXITCODE -ne 0) { throw '当前规则清单摘要检查失败。' }
     $snapshot = $capture | ConvertFrom-Json
     if ($snapshot.result -ne 'PASS') { throw '当前规则清单未通过。' }
     $finalText = & node @selectionArgs
-    if ($LASTEXITCODE -ne 0) { throw '导航候选最终回读失败。' }
+    if ($LASTEXITCODE -ne 0) { throw '候选最终回读失败。' }
     $finalSelection = $finalText | ConvertFrom-Json
-    if ($finalSelection.profile -ne 'Navigation' -or $finalSelection.candidate_sha256 -ne $validationSelection.candidate_sha256) {
+    if ($finalSelection.profile -ne $validationSelection.profile -or $finalSelection.candidate_sha256 -ne $validationSelection.candidate_sha256) {
         throw '验收期间候选改变；本次结果失效，重新判定范围后运行。'
     }
-    Write-Host 'Repository quality checks: PASS (navigation scope only; not full validation or publish authorization)'
+    if ($validationSelection.profile -eq 'Contracts') {
+        Write-Host 'Repository quality checks: PASS (contracts only; no long handoff suites, tool builds or browser tests; CI still requires Full)'
+    } else {
+        Write-Host 'Repository quality checks: PASS (navigation scope only; not full validation or publish authorization)'
+    }
     $global:LASTEXITCODE = 0
     return
 }
@@ -1591,8 +1625,10 @@ Invoke-TimedRepositoryCheck 'receiver adoption' {
     & node (Join-Path $PSScriptRoot 'Test-Receiver-State-Adoption.mjs')
     if ($LASTEXITCODE -ne 0) { throw '接收方状态自动采用检查失败。' }
 }
-& node (Join-Path $PSScriptRoot 'Test-FaultCommanderTakeover.mjs')
-if ($LASTEXITCODE -ne 0) { throw '无移交材料时的有限接任回归失败。' }
+Invoke-TimedRepositoryCheck 'fault takeover' {
+    & node (Join-Path $PSScriptRoot 'Test-FaultCommanderTakeover.mjs')
+    if ($LASTEXITCODE -ne 0) { throw '无移交材料时的有限接任回归失败。' }
+}
 & node (Join-Path $PSScriptRoot 'Test-HandoffRecoveryRoutes.mjs')
 if ($LASTEXITCODE -ne 0) { throw '停旧材料、普通撤回与规则采用重建回归失败。' }
 & node (Join-Path $PSScriptRoot 'Test-ControlIdentity.mjs')

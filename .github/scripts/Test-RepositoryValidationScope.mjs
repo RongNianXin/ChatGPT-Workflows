@@ -4,7 +4,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { classifyNavigationChanges, inspectRepositoryValidationScope, manualPath, metadataPath,
+import { canonicalTakeoverPrompt, verifyRuleManifest } from './Prepare-Handoff.mjs';
+import { classifyContractChanges, selectCandidate, classifyNavigationChanges, inspectRepositoryValidationScope, manualPath, metadataPath,
   manifestPath, versionPaths, recordPaths, navigationRecord } from './Inspect-RepositoryValidationScope.mjs';
 import { scenarioCatalog, validateOperatorManual } from './Test-OperatorManualReferences.mjs';
 
@@ -55,6 +56,38 @@ check('incorrect manifest digest requires full checks',()=>assert.equal(classify
 check('manifest policy change requires full checks',()=>assert.equal(classify(withManifest({...nextManifest,scope:'other'})).profile,'Full'));
 check('manifest member addition requires full checks',()=>assert.equal(classify(withManifest({...nextManifest,rules:[...nextManifest.rules,{path_ref:'other',sha256:'a'.repeat(64)}]})).profile,'Full'));
 check('malformed metadata requires full checks',()=>assert.equal(classify([...base(),change(metadataPath,'{}','{')]).profile,'Full'));
+const contracts = changes => classifyContractChanges(changes, p => changes.find(c=>c.path===p)?.after);
+const docs = change('README.md','old','new');
+check('known documents use contracts, not navigation', () => {
+  assert.equal(contracts([docs]).profile,'Contracts');
+  assert.equal(contracts([change(manualPath,oldManual,newManual.replace('Body','Body edit'))]).profile,'Contracts');
+});
+for(const p of ['.github/scripts/Takeover-Handoff.mjs','.github/scripts/Inspect-RepositoryValidationScope.mjs',
+    '.github/workflows/repository-quality.yml','unknown.md','总指挥工作流/第二代总指挥的工作模式/templates/HANDOFF_STATE.schema.json'])
+  check('no review can bypass Full for '+p,()=>assert.equal(selectCandidate(contracts([docs,change(p,'A','B')]),'x').profile,'Full'));
+check('new files, deletes, invalid bytes and modes require Full',()=>{
+  for(const delta of [{before:null},{after:null},{after:Buffer.from([255])},{mode:'100755'}])
+    assert.equal(contracts([{...docs,...delta}]).profile,'Full');
+});
+check('membership and unbound manifest updates stay Full',()=>{
+  for(const m of [{...nextManifest,rules:[]},{...nextManifest,scope:'broader'},
+    {...nextManifest,rules:[{...nextManifest.rules[0],sha256:'0'.repeat(64)}]}])
+    assert.equal(contracts(withManifest(m)).profile,'Full');
+});
+check('test changes require candidate-specific review, not a global switch',()=>{
+  const c=contracts([change('.github/scripts/Test-OperatorManualReferences.mjs','x','y')]);
+  const observed={...c,candidate_sha256:'a'.repeat(64)};
+  assert.equal(selectCandidate(observed).profile,'Full');
+  assert.equal(selectCandidate(observed,'b'.repeat(64)).profile,'Full');
+  assert.equal(selectCandidate(observed,'a'.repeat(64)).profile,'Contracts');
+});
+check('PowerShell control flow and fewer assertions cannot qualify',()=>{
+  const p='.github/scripts/Test-Repository.ps1', old="    foreach ($phrase in @('a', 'b', 'c', 'd', 'e')) {\n        if (-not $strategy.Contains($phrase)) { throw 'failed' }\n    }\n";
+  const next=old.replace("'a'","'f'");
+  assert.equal(contracts([change(p,old,next)]).profile,'Contracts');
+  for(const bad of [next+"exit 0\n",next.replace("'b', ",""),next.replace("'b'","'c'"),next.replace("'b'","$(exit 0)"),next.replace("'b'","'    '"),next.replace("'b'","'x’y'")])
+    assert.equal(contracts([change(p,old,bad)]).profile,'Full');
+});
 const realManual=fs.readFileSync(path.join(root,manualPath),'utf8');
 const realMetadata=JSON.parse(fs.readFileSync(path.join(root,metadataPath),'utf8'));
 const tocStart=realManual.indexOf('## 目录\n'),tocEnd=realManual.indexOf('## 快速上手\n');
@@ -81,6 +114,20 @@ const hooks=path.join(fixture,'.empty-hooks');fs.mkdirSync(hooks);
 const git=args=>execFileSync('git',['-c','core.hooksPath='+hooks,'-c','commit.gpgSign=false','-c','core.autocrlf=false','-C',fixture,...args],{windowsHide:true,encoding:'utf8',timeout:15000});
 git(['init','--quiet','--initial-branch=main','--template=']);
 const write=(p,t)=>{fs.mkdirSync(path.dirname(path.join(fixture,p)),{recursive:true});fs.writeFileSync(path.join(fixture,p),t);};
+check('live handoff rule binding, exact 1D anchors and conditional permission',()=>{
+  const ruleRoot=path.dirname(path.join(root,manifestPath));
+  const manifest=verifyRuleManifest(ruleRoot,path.join(root,manifestPath));
+  for(const rel of ['总指挥轻量交接启动配置.md','02-总指挥核心规则.md','04-状态、目标变更与交接规范.md',
+    '07-总指挥交接记录模板.md','09-自动化授权与风险分级.md','10-自动状态索引规范.md'])
+    assert.equal(manifest.rules.filter(row=>row.path_ref===rel).length,1,rel);
+  for(const anchor of ['scenario-commander-takeover','scenario-ordinary-handoff'])
+    assert.equal(realManual.split('<a id="'+anchor+'"></a>').length,2);
+  const prompt=canonicalTakeoverPrompt(ruleRoot);
+  assert(prompt.includes('仅移交中央控制权'));
+  const sample=fs.mkdtempSync(path.join(parent,'prompt-'));
+  fs.writeFileSync(path.join(sample,path.basename(manualPath)),realManual.replace(prompt,prompt.replaceAll('不恢复业务、自动化或远端权限','')));
+  assert.throws(()=>canonicalTakeoverPrompt(sample),/canonical 1D prompt/);
+});
 write(manualPath,oldManual);write('runtime.mjs','old\n');
 git(['add','--',manualPath,'runtime.mjs']);git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','baseline']);
 write(manualPath,newManual);
@@ -116,6 +163,9 @@ const plan=mode=>{
 };
 check('real PowerShell Auto selects navigation with PlanOnly',()=>assert.equal(plan('Auto').profile,'Navigation'));
 check('real PowerShell default/full keeps complete selection',()=>assert.equal(plan('Full').profile,'Full'));
+write(manualPath,oldManual.replace('Body','Reworded body'));
+check('real PowerShell Auto routes manual body through Contracts',()=>assert.equal(plan('Auto').profile,'Contracts'));
+write(manualPath,newManual);
 write('runtime.mjs','changed\n');
 check('real PowerShell Auto upgrades code edits to full',()=>assert.equal(plan('Auto').profile,'Full'));
 git(['add','--',manualPath]);write(manualPath,newManual.replace('Gen1','Gen2'));
@@ -128,32 +178,47 @@ for (const flag of ['assume-unchanged','skip-worktree']) {
   git(['update-index','--no-'+flag,'--','runtime.mjs']);
 }
 const entry=fs.readFileSync(path.join(root,'.github/scripts/Test-Repository.ps1'),'utf8');
-check('CI still calls default full entry',()=>{
+check('CI explicitly runs the complete suite in its dedicated job',()=>{
   const ci=fs.readFileSync(path.join(root,'.github/workflows/repository-quality.yml'),'utf8');
-  assert.match(ci,/run: \.\/\.github\/scripts\/Test-Repository\.ps1\s*$/m);assert.doesNotMatch(ci,/-Mode Auto/);
+  assert.match(ci,/run: \.\/\.github\/scripts\/Test-Repository\.ps1 -Mode Full -DedicatedFullTest\s*$/m);assert.doesNotMatch(ci,/-Mode Auto/);
 });
 check('navigation selection binds final bytes',()=>assert.match(entry,/finalSelection\.candidate_sha256 -ne \$validationSelection\.candidate_sha256/));
 check('full suite and navigation suite both run the scope tests',()=>assert.equal((entry.match(/Test-RepositoryValidationScope\.mjs/g)||[]).length,2));
 // Integration harness for branch wiring: use the real entry/selector, explicitly replace
 // the leaf checks with recording stubs. Actual leaf validators are tested separately.
+const extraLeaves=['Test-HandoffIdentity.mjs','Test-Inspect-QuotaProtection.mjs','Test-Inspect-PrReviewPayload.mjs'];
 const leafNames=['Test-RepositoryValidationScope.mjs','Test-OperatorManualReferences.mjs',
   'Test-WorkflowRefreshContract.mjs','Test-Inspect-RuleRefresh.mjs','Test-OperatorManualExternalEntries.mjs','Inspect-RuleRefresh.mjs'];
-for(const name of leafNames) write('.github/scripts/'+name,
+for(const name of [...leafNames,...extraLeaves]) write('.github/scripts/'+name,
   `import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');fs.appendFileSync(path.join(root,'branch.log'),${JSON.stringify(name+'\n')});`+
   (name==='Inspect-RuleRefresh.mjs'?'console.log(JSON.stringify({result:"PASS"}));':''));
 const functionNames=['Test-RepositoryPathPortability','Test-MarkdownFiles','Test-BilingualReadmes','Test-PowerShellFiles','Test-CommanderRuleVersion'];
 const preflightName='Test-FullRepositoryPreflight';
-const stubFunctions=functionNames.map(name=>'function '+name+' { Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "'+name+'" }').join('\n')+
+const extraFunctions=['Test-CommanderDurableWorkflowContract','Test-CommanderBoundedExecutionCases',
+  'Test-CommanderIndependentReviewRoutingCases','Test-PublicUsageCasePrivacyContract',
+  'Test-CommanderNextActionConvergenceCases','Test-CommanderContinuityRoutingCases',
+  'Test-TextFlowchartTemplateContract','Test-LocalProfilePrivacyBoundary','Test-ExplicitAttachmentBoundary'];
+const stubFunctions=[...functionNames,...extraFunctions].map(name=>'function '+name+' { Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "'+name+'" }').join('\n')+
   '\nfunction '+preflightName+' { Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "'+preflightName+
   '"; if ($env:REPOSITORY_SYNTHETIC_PREFLIGHT_FAIL) { throw "Synthetic preflight failure" } }';
 write('.github/scripts/Test-Repository.ps1',entry.replace('$validationSelection = @{ profile',stubFunctions+'\n$validationSelection = @{ profile'));
 write('runtime.mjs','old\n');write(manualPath,oldManual);
 git(['add','--','runtime.mjs',manualPath,'.github/scripts']);git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','branch harness']);write(manualPath,newManual);
-const executeBranch=(options=[],env=process.env,mode='Auto')=>spawnSync('pwsh',['-NoProfile','-File',path.join(fixture,'.github/scripts/Test-Repository.ps1'),'-Mode',mode,...options],{env,encoding:'utf8',windowsHide:true,timeout:30000});
+const executeBranch=(options=[],env=process.env,mode='Auto')=>spawnSync('pwsh',['-NoProfile','-File',path.join(fixture,'.github/scripts/Test-Repository.ps1'),...(mode ? ['-Mode',mode] : []),...options],{env,encoding:'utf8',windowsHide:true,timeout:30000});
 check('actual navigation branch invokes all mandatory leaves and no long suites (stub harness)',()=>{
   const result=executeBranch();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/PASS \(navigation scope only/);
   const called=fs.readFileSync(path.join(fixture,'branch.log'),'utf8').split(/\r?\n/).filter(Boolean);
   assert.deepEqual(called,[...functionNames,...leafNames]);
+});
+check('actual Contracts branch invokes scope, rule and privacy checks and revalidates candidate (stub harness)',()=>{
+  const log=path.join(fixture,'branch.log');
+  fs.rmSync(log);
+  write(manualPath,oldManual.replace('Body','New body'));
+  const result=executeBranch();
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/PASS \(contracts only/);
+  assert.deepEqual(fs.readFileSync(log,'utf8').trim().split(/\r?\n/),[...functionNames,...extraFunctions,...extraLeaves,...leafNames]);
+  write(manualPath,newManual);
 });
 check('preflight-only runs full prerequisites without starting the validation suites (stub harness)',()=>{
   const log=path.join(fixture,'branch.log');
@@ -167,7 +232,7 @@ check('preflight-only runs full prerequisites without starting the validation su
 check('an unsuccessful full preflight exits before running the validation suites (stub harness)',()=>{
   const log=path.join(fixture,'branch.log');
   fs.rmSync(log);
-  const result=executeBranch([],{...process.env,REPOSITORY_SYNTHETIC_PREFLIGHT_FAIL:'1'},'Full');
+  const result=executeBranch(['-DedicatedFullTest'],{...process.env,REPOSITORY_SYNTHETIC_PREFLIGHT_FAIL:'1'},'Full');
   assert.notEqual(result.status,0);
   assert.match(result.stderr,/Synthetic preflight failure/);
   assert.doesNotMatch(result.stdout,/PASS/);
@@ -176,12 +241,32 @@ check('an unsuccessful full preflight exits before running the validation suites
 check('PlanOnly with optional browser coverage does not load browser dependencies',()=>{
   const result=executeBranch(['-PlanOnly','-IncludeBrowserTests']);
   assert.equal(result.status,0,result.stderr);
-  assert.equal(JSON.parse(result.stdout).profile,'Full');
+  const plan=JSON.parse(result.stdout);
+  assert.equal(plan.profile,'Full');
+  assert.equal(plan.dedicated_full_test_required,true);
 });
+const logPath=path.join(fixture,'branch.log');
+fs.rmSync(logPath);
+write('runtime.mjs','changed\n');
+for (const [label,mode,options] of [
+  ['no arguments',null,[]], ['explicit Full','Full',[]], ['Auto fallback','Auto',[]],
+  ['browser requested','Auto',['-IncludeBrowserTests']]
+]) check('unconfirmed '+label+' stops before prerequisites even with CI environment',()=>{
+  const result=executeBranch(options,{...process.env,CI:'true',GITHUB_ACTIONS:'true'},mode);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/FULL_TEST_PENDING/);
+  assert.doesNotMatch(result.stdout,/PASS/);
+  assert.equal(fs.existsSync(logPath),false);
+});
+write('runtime.mjs','old\n');
 const mutator="import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');const p=path.join(root,"+JSON.stringify(manualPath)+");fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('Gen1','Gen2'));";
 write('.github/scripts/Test-OperatorManualExternalEntries.mjs',mutator);
 write(manualPath,oldManual);git(['add','--',manualPath,'.github/scripts/Test-OperatorManualExternalEntries.mjs']);git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','mutating leaf harness']);write(manualPath,newManual);
 check('actual branch rejects candidate mutation during checks (stub harness)',()=>{
+  const result=executeBranch();assert.notEqual(result.status,0);assert.match(result.stderr,/候选改变/);
+});
+check('contracts rejects working drift as well as navigation drift',()=>{
+  write(manualPath,newManual.replace('Body','New body'));
   const result=executeBranch();assert.notEqual(result.status,0);assert.match(result.stderr,/候选改变/);
 });
 console.log(`Repository validation scope: PASS (${count} cases; real Git/PowerShell selection and stubbed branch wiring; no remote or full-suite execution)`);

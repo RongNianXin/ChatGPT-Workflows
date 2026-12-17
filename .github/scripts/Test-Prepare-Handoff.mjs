@@ -6,6 +6,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { enterSyntheticSuite, runTimedCase } from './SyntheticTestRuntime.mjs';
+
+await enterSyntheticSuite(import.meta.url, { timeoutMs: 3 * 60 * 60 * 1000 });
 import { classifyRuleDrift, detectUnicodeCollisions, findActiveControlPlaneIndexes, prepareFormalHandoff, readGitWorkspaceBaseline, readLiveRemoteBaseline, REQUIRED_RULES, verifyWorkspaceBaseline, verifyRuleManifest, handoffReceptionRoute } from './Prepare-Handoff.mjs';
 import { rebaseHandoffDraft } from './Rebase-Handoff-Draft.mjs';
 import { appendSeal, verifyChain } from './HandoffSeal.mjs';
@@ -19,7 +22,12 @@ const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const stamp = '2026-09-21T02:00:00.000Z';
 const LONG_STATUS_PATH = `状态/${'长目录'.repeat(30)}/${'嵌套'.repeat(30)}/索引.md`;
 let passed = 0;
-const check = (name, fn) => { fn(); passed++; console.log(`PASS: ${name}`); };
+const check = (name, fn) => {
+  runTimedCase(name, fn);
+  passed++;
+  console.log('PASS: ' + name);
+  process.send?.({ type: 'test-progress', label: 'Prepare-Handoff', completed: passed, total: 94 });
+};
 
 check('reception routing preserves restrictions without inventing operator authority', () => {
   for (const restrictions of [[], ['REMOTE_UNOBSERVED']]) {

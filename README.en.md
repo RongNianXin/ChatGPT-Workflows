@@ -38,7 +38,7 @@ Let scripts handle fixed checks so AI does less repetitive work, while preservin
 
 ## Latest update · 2026-12-16
 
-For complex tasks, two agents now plan independently and resolve differences before implementation. A separate agent who took no part in planning or implementation checks the final result. You choose the model and reasoning effort. Both general-purpose prompts now ask for counterexamples and checks against the requested outcome. [Change details](CHANGELOG.md)
+Before syncing, check what changed. Edits limited to the manual’s table of contents qualify for a shorter check. If a full test is needed, schedule it separately after confirming there is no important or urgent work. Progress updates explain what each check does and how it affects you. [Change details](CHANGELOG.md)
 
 ## Start here
 
@@ -167,4 +167,4 @@ Released under the [MIT License](LICENSE).
 
 This project acknowledges the [LINUX DO](https://linux.do/) community and supports sincere, friendly knowledge sharing and exchange.
 
-<!-- README-SOURCE-SHA256: 8a928f97397022c70667e7417c3461526812a63cfa582a01437928c67a5fa578 -->
+<!-- README-SOURCE-SHA256: c2c393b0c25af34ed4ade15a80ca1086f453fbacfa52d056f45a718f31765528 -->

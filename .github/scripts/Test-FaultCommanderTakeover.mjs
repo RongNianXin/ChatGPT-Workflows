@@ -11,6 +11,9 @@ import { takeoverHandoff } from './Takeover-Handoff.mjs';
 import { readGitWorkspaceBaseline } from './Prepare-Handoff.mjs';
 import { planAuthorityRecovery, recoverCommanderAuthority, readCompletedAuthority } from './Recover-CommanderAuthority.mjs';
 
+import { enterSyntheticSuite } from './SyntheticTestRuntime.mjs';
+await enterSyntheticSuite(import.meta.url, { timeoutMs: 2 * 60 * 60 * 1000 });
+
 function faultFixture() {
   const f = fixture({ faultPredecessor: true, alias: true });
   assert.equal(takeoverHandoff(f).control_handoff, 'COMPLETED');

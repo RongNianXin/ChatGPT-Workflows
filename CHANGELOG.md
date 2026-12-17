@@ -1,5 +1,17 @@
 # 变更记录
 
+## 2026-12-16 全面测试单独安排
+
+本地全检改为先看范围，在确认的专轮中加 `-DedicatedFullTest`。旧无参调用会停止并提示。保留短检查和云端全检，补充工作流低耦合原则及首次汇报的通俗解释要求。
+
+Local full checks now require a dedicated run with `-DedicatedFullTest`. Calls without arguments stop with guidance. Short checks and full CI coverage remain available.
+
+## 2026-12-16 同步前验证与长测进度
+
+将已知规则与提示词改动按实际依赖分流，保留完整 CI 和未知差额回退。合成测试隔离本机 Git 配置，权限恢复整组与单项分别计时。连续无实质进展时复核并保留断点。实际验收范围和未验项见交付记录。
+
+Local validation now distinguishes known documentation and contract changes from runtime changes. Full CI remains enabled. Synthetic handoff tests isolate Git settings, report stalled progress and separate the recovery batch budget from individual deadlines.
+
 ## 2026-12-16 第二代场景与复杂任务独立验收
 
 模型与推理强度由操作者决定。简化操作说明，标明接入时的有限回信授权，保留独立广播入口。统一交接、增量恢复、画像写权及额度例外。复杂任务先分别规划再核对，交付前由未参与规划和实施的独立子 Agent 验收。新增针对角色、权限与停止条件的反向样例。中英文首页同步更新。独立复验、手册引用与离线契约检查已通过。未做真实转权或跨模型效果对照。提交前检查及远端结果以本次提交和对应 CI 记录为准。
