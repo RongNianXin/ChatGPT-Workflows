@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-18 本仓库同步前的测试分级
+
+已在本仓库的 [AGENTS.md](AGENTS.md#本仓库同步前的测试分级) 明确四级检查及结果复用条件。日常更新按影响短验，重要更新保留完整验证。此前锁竞争超时已修正，受影响组和剩余非浏览器检查分段通过。未验证可选浏览器和普通同步目标耗时。记录时尚未推送，远端检查另计。
+
+The [repository instructions](AGENTS.md#本仓库同步前的测试分级) define four levels of pre-push checks and when prior results remain valid. Routine changes get focused checks. Major changes retain full coverage. After a lock contention timeout was addressed, the affected suites and remaining non-browser checks passed in separate stages. Optional browser tests and the routine sync time target remain unverified. Push and remote checks were pending at the time of this entry.
+
 ## 2026-12-18 全面测试的可靠性
 
 检查开始和结束时核对同一批文件。模拟测试拒绝 Git 环境重定向，权限恢复减少一层进程，保留单项超时和失败记录。直接接管的锁竞争组改为单独运行，逐项报告完成进度。

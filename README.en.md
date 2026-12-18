@@ -36,9 +36,9 @@ Let scripts handle fixed checks so AI does less repetitive work, while preservin
 > [!TIP]
 > **Maintenance status: active.** New workflows, troubleshooting notes, and local tools are added after verification. See the [changelog](CHANGELOG.md) and commit history for the actual record.
 
-## Latest update · 2026-12-16
+## Latest update · 2026-12-18
 
-Before syncing, check what changed. Edits limited to the manual’s table of contents qualify for a shorter check. If a full test is needed, schedule it separately after confirming there is no important or urgent work. Progress updates explain what each check does and how it affects you. [Change details](CHANGELOG.md)
+This repository matches pre-push checks to the changes. Routine documentation edits get shorter checks, while major changes get a dedicated full test run. Handoff tests report individual completions, and the full run checks for file changes at the end. [Test levels (Chinese)](AGENTS.md#本仓库同步前的测试分级) · [Change details](CHANGELOG.md)
 
 ## Start here
 
@@ -167,4 +167,4 @@ Released under the [MIT License](LICENSE).
 
 This project acknowledges the [LINUX DO](https://linux.do/) community and supports sincere, friendly knowledge sharing and exchange.
 
-<!-- README-SOURCE-SHA256: c2c393b0c25af34ed4ade15a80ca1086f453fbacfa52d056f45a718f31765528 -->
+<!-- README-SOURCE-SHA256: caf1debb4164101eb8963688cfde99d649dc0f41185fbffb5da18c95ab674859 -->
