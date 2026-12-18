@@ -1,5 +1,10 @@
 # SYS-TRB-014: Handoff Candidate Source Drift
 
+| Field | Current record |
+| --- | --- |
+| Case ID | `TRB-014` |
+| Status | Partially resolved. The official entry path was verified. Direct edits outside it are still possible. |
+
 ## Symptom
 
 After a commander creates and reads a handoff candidate, the outgoing window changes a control-plane file or another protected source. The receiving window then finds that the candidate digest no longer matches the live source and cannot take over directly. A source can also change after takeover, making the live source check fail.

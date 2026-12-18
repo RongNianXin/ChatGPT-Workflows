@@ -16,6 +16,16 @@ const advance = (state, current, extra = {}) => evaluateQuotaProtection({ state,
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log(`PASS: ${name}`); };
 
+test('omitted budget caps the task at the available balance above the reserve', () => {
+  for (const [remaining, limit, decision] of [[80,20,'CONTINUE'], [12,7,'CONTINUE'], [5,0,'STOP'], [2,0,'STOP']]) {
+    const result = evaluateQuotaProtection({ current: sample(100 - remaining), initialize: true });
+    assert.equal(result.usage.reserve, 5);
+    assert.equal(result.usage.taskLimit, limit);
+    assert.equal(result.decision, decision);
+  }
+  const custom = evaluateQuotaProtection({ current: sample(88), initialize: true, budget: { reserve: 10 } });
+  assert.equal(custom.usage.taskLimit, 2);
+});
 test('used 22 to 42 consumes 20 while remaining stays above 50', () => {
   const result = advance(initialize().nextState, sample(42, 200));
   assert.equal(result.decision, 'STOP'); assert.equal(result.usage.remainingPercent, 58);

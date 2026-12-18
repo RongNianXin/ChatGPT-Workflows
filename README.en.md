@@ -38,7 +38,7 @@ Let scripts handle fixed checks so AI does less repetitive work, while preservin
 
 ## Latest update · 2026-12-18
 
-This repository matches pre-push checks to the changes. Routine documentation edits get shorter checks, while major changes get a dedicated full test run. Handoff tests report individual completions, and the full run checks for file changes at the end. [Test levels (Chinese)](AGENTS.md#本仓库同步前的测试分级) · [Change details](CHANGELOG.md)
+The new [conversation prompts component](SHOWCASE.md#dialog-trigger) checks dates, revisions and milestones on a user turn. Windows share a local delivery record. The [troubleshooting guide](故障排查与解决经验/README.en.md) now covers missing tool results and revisits previously resolved cases. [Change details](CHANGELOG.md)
 
 ## Start here
 
@@ -47,6 +47,7 @@ This repository matches pre-push checks to the changes. Routine documentation ed
 | Improve the ChatGPT web experience | [ChatGPT-Web](ChatGPT-Web/README.en.md) |
 | Use the commander workflow | [English entry](总指挥工作流/第二代总指挥的工作模式/docs/ENGLISH_ENTRY.md) · [operator manual (Chinese)](总指挥工作流/第二代总指挥的工作模式/01-操作者操作手册.md) |
 | Understand the rule architecture | [Workflow overview (Chinese)](总指挥工作流/第二代总指挥的工作模式/00-第二代工作流总览.md) |
+| Show due, revision or milestone prompts on a user turn | [Optional conversation prompts and offline demo](components/dialog-trigger/README.en.md) |
 | Troubleshoot Codex or CC Switch | [Troubleshooting notes](故障排查与解决经验/) |
 | Reuse a focused prompt | [Prompt collection](其他%20Codex%20技巧性提示词/) |
 | Find tools by task | [External Tool Directory](引用的外部工具/README.en.md) |
@@ -167,4 +168,4 @@ Released under the [MIT License](LICENSE).
 
 This project acknowledges the [LINUX DO](https://linux.do/) community and supports sincere, friendly knowledge sharing and exchange.
 
-<!-- README-SOURCE-SHA256: caf1debb4164101eb8963688cfde99d649dc0f41185fbffb5da18c95ab674859 -->
+<!-- README-SOURCE-SHA256: e705dcaa87d398c9933d648851775586db5e19ae1475f81a762a74f7dc1e6053 -->

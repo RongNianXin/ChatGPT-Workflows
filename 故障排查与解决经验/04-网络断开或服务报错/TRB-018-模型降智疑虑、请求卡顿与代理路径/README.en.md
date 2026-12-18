@@ -2,6 +2,11 @@
 
 [简体中文](README.md)
 
+| Field | Current record |
+| --- | --- |
+| Case ID | `TRB-018` |
+| Status | Partially mitigated. DNS paths and stability over time remain unverified. No model downgrade was established. |
+
 This directory retains historical investigation notes about perceived capability changes, long request waits and proxy paths. Search terms include `降智`, `回答质量下降`, `正在思考`, `529`, `502`, `MagPie`, `Clash Verge`, `WebRTC` and `DNS`.
 
 ## Conclusions and evidence limits
@@ -39,4 +44,4 @@ There is no unified root-cause conclusion or sustained-recovery verification. DN
 
 Open work remains in the main record. A separate gateway and new hardware remain deferred. The operator need not change settings now. Completing this documentation does not resolve the original investigation.
 
-<!-- README-SOURCE-SHA256: 365818365aefe936515bb3d95342001556bc16389aaa6792ca2123d11138412e -->
+<!-- README-SOURCE-SHA256: b3a20353dc5c4ff71c2687b6d7af95149787eaf75a89a3755f22ebdc8e2ada0c -->

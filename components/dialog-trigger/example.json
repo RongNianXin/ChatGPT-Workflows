@@ -1,0 +1,23 @@
+{
+  "confirm": "verified-new",
+  "project": "sample-studio",
+  "zone": "Asia/Shanghai",
+  "expected": ["review", "guide", "pilot"],
+  "rules": [
+    {
+      "id": "review", "owner": "coordinator", "source": "project calendar",
+      "prompt": "复核下一次评审安排", "type": "interval", "days": 2, "skip": [7],
+      "state": "active", "start": "2026-01-01"
+    },
+    {
+      "id": "guide", "owner": "editor", "source": "approved handbook revision",
+      "prompt": "核对手册新版的内容差异", "type": "version", "baseline": "v1",
+      "state": "active", "start": "2026-01-01"
+    },
+    {
+      "id": "pilot", "owner": "researcher", "source": "pilot completion record",
+      "prompt": "试验已完成，核对结果与验收条件", "type": "milestone",
+      "state": "active", "start": "2026-01-01"
+    }
+  ]
+}

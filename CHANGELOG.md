@@ -1,5 +1,47 @@
 # 变更记录
 
+## 2026-12-18 首页与里程碑展示
+
+中英文首页的最近更新随每批新内容刷新。重大更新同时维护[展示页](SHOWCASE.md#dialog-trigger)，本期展示如何在模拟换窗后避免重复提示。
+
+Both homepages refresh the latest summary with each update. Milestones also appear in the [showcase](SHOWCASE.md#dialog-trigger), starting with an offline handover demo that avoids duplicate prompts.
+
+## 2026-12-18 独立对话提示组件
+
+新增[可选组件与离线演示](components/dialog-trigger/README.md)。项目可按日期、资料版本或里程碑提示。多个窗口共用本地记录，无法确认展示结果时暂停重发。接入由项目自行决定。
+
+The [optional component and offline demo](components/dialog-trigger/README.en.md) support calendar, revision and milestone prompts. Windows sharing a local ledger hold uncertain deliveries for review. Projects opt in separately.
+
+## 2026-12-18 说明公共工作流提议的取舍
+
+[公共工作流提议](总指挥工作流/第二代总指挥的工作模式/06-复盘与优化规则.md#经验分层与执行落点)被拒绝、部分采纳、仅在原项目保留或暂缓时，须向操作者说明具体依据、影响、替代方案和重新评估的条件。
+
+When a proposal for the shared workflow is declined, adopted in part, kept local or deferred, explain the evidence, impact, alternatives and conditions for reconsideration to the operator.
+
+## 2026-12-18 按对话触发提示
+
+项目可按需启用[对话提示](总指挥工作流/第二代总指挥的工作模式/02-总指挥核心规则.md#按对话触发提示项目可选)。错过多次只补一次，换窗后沿用可核的送达记录。没有新对话时不运行。
+
+Projects can opt into prompts on new user messages. Missed reminders are combined into one, and successors check delivery records before showing a prompt. No background job runs.
+
+## 2026-12-18 故障登记与复查
+
+本仓库要求记录操作者报告的故障，包括当场恢复的情况。复查原标为已解决的四案，归档和配置加载两案改为部分解决。补充工具调用缺少结果的识别与续作方法。检查程序核对双语目录、案例现状及复查字段，修复是否有效仍须核实原操作。
+
+This repository now records reported incidents even when work resumes immediately. Four previously resolved cases were reviewed. Archive and configuration issues were reclassified as partially resolved. The guide covers missing tool outputs and safe resumption. Automated checks compare both indexes with the case records and require review details. Verifying the original operation remains essential.
+
+## 2026-12-18 子任务回报与中断恢复
+
+本仓库等候子任务时优先使用完成通知或限时等待。工具回报异常时先核实已有结果，避免重复执行。此措施降低操作风险，客户端中断原因仍待核实。
+
+This repository favors completion notifications or bounded waits for subagents. After a tool interruption, verify existing results before retrying. The client-side cause remains unconfirmed.
+
+## 2026-12-18 工作流体检与交接说明
+
+本仓库增加需确认的[工作流体检](AGENTS.md#本项目的工作流体检)入口。更新多目标分流、交接、画像写权、Goal 暂停和额度说明。刷新检查在全部步骤成功后才报告总结果，补充额度边界与冲突回归。静态检查无法证明真实窗口已遵守规则。未改变生产交接程序或启动定时任务。
+
+This repository adds an opt-in [workflow review](AGENTS.md#本项目的工作流体检). Guidance now distinguishes concurrent goals, handoff stages, profile ownership, Goal pause controls and available quota. Refresh checks report success only after all steps finish. New tests cover quota boundaries and contradictory instructions. Static checks cannot certify live agent behavior. No production handoff code or scheduled tasks changed.
+
 ## 2026-12-18 本仓库同步前的测试分级
 
 已在本仓库的 [AGENTS.md](AGENTS.md#本仓库同步前的测试分级) 明确四级检查及结果复用条件。日常更新按影响短验，重要更新保留完整验证。此前锁竞争超时已修正，受影响组和剩余非浏览器检查分段通过。未验证可选浏览器和普通同步目标耗时。记录时尚未推送，远端检查另计。

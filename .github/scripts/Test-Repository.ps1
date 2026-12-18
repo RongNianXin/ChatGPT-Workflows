@@ -1343,49 +1343,119 @@ function Test-ArchiveRepairLauncher {
     Write-Host 'Windows archive repair tool: PASS'
 }
 
-function Test-TroubleshootingKnowledgeBase {
-    $root = Join-Path $repoRoot '故障排查与解决经验'
-    $cases = @(
-        @{ Id = 'TRB-001'; Path = '01-对话找不到或归档出错/TRB-001-归档时提示文件找不到/TRB-001-归档时提示文件找不到.md'; Status = '已解决' },
-        @{ Id = 'TRB-002'; Path = '01-对话找不到或归档出错/TRB-002-打开对话时提示找不到/TRB-002-打开对话时提示找不到-恢复方法.md'; Status = '部分解决' },
-        @{ Id = 'TRB-003'; Path = '02-登录、账号和模型问题/TRB-003-换账号后原对话不见了/TRB-003-换账号后原对话不见了-历史列表分裂.md'; Status = '部分解决' },
-        @{ Id = 'TRB-004'; Path = '02-登录、账号和模型问题/TRB-004-换账号后旧对话打不开/TRB-004-换账号后旧对话打不开-恢复方法.md'; Status = '部分解决' },
-        @{ Id = 'TRB-005'; Path = '02-登录、账号和模型问题/TRB-005-转移旧对话后报错/TRB-005-转移旧对话后报错-暂不处理.md'; Status = '未解决' },
-        @{ Id = 'TRB-006'; Path = '03-AI任务发消息没回应/TRB-006-发消息给AI任务却没回应-排查与预防.md'; Status = '未解决' },
-        @{ Id = 'TRB-007'; Path = '04-网络断开或服务报错/TRB-007-任务太长或网络报错/TRB-007-任务太长或网络报错-总说明.md'; Status = '部分解决' },
-        @{ Id = 'TRB-008'; Path = '02-登录、账号和模型问题/TRB-008-官方账号容量不足或总断开/SYS-TRB-008-官方账号容量不足或总断开.md'; Status = '未解决' },
-        @{ Id = 'TRB-009'; Path = '02-登录、账号和模型问题/TRB-009-打开项目时找不到模型/SYS-TRB-009-打开项目时找不到模型.md'; Status = '已解决' },
-        @{ Id = 'TRB-010'; Path = '05-任务没做完就结束/TRB-010-任务没做完就结束/SYS-TRB-010-任务没做完就结束.md'; Status = '未解决' }
-    )
+# The index is a routing table, not proof of a repair. Only read registered files.
+function Test-TroubleshootingIndex {
+    param([string]$Root, [string[]]$Paths)
 
-    $index = Get-Content -LiteralPath (Join-Path $root 'README.md') -Raw -Encoding utf8
-    foreach ($case in $cases) {
-        $path = Join-Path $root $case.Path
-        if (-not (Test-Path -LiteralPath $path)) { throw "故障记录缺失：$($case.Id)" }
-        $text = Get-Content -LiteralPath $path -Raw -Encoding utf8
-        foreach ($required in @('| 故障编号 |', "``$($case.Id)``", '| 解决状态 |', '| 工具状态 |', '| 最后核验 |', '| 证据边界 |', $case.Status)) {
-            if (-not $text.Contains($required)) { throw "故障记录 $($case.Id) 缺少：$required" }
-        }
-        if (-not $index.Contains("``$($case.Id)``")) { throw "故障索引缺少：$($case.Id)" }
-        $indexRowPattern = "(?m)^\|\s*``$([regex]::Escape($case.Id))``\s*\|.*\*\*$([regex]::Escape($case.Status))"
-        if ($index -notmatch $indexRowPattern) {
-            throw "故障索引与案例状态不一致：$($case.Id) -> $($case.Status)"
+    $examples = foreach ($template in @('故障记录模板.md', 'TROUBLESHOOTING_RECORD_TEMPLATE.md')) {
+        foreach ($row in (Get-Content -LiteralPath (Join-Path $Root $template) -Encoding utf8)) {
+            if ($row -match '^\| (复查依据|未验范围|Review evidence|Untested scope) \| (.+) \|$') {
+                $Matches[2].Trim()
+            }
         }
     }
+    $states = [ordered]@{
+        '已解决' = 'Resolved'
+        '部分解决' = 'Partially resolved'
+        '部分缓解' = 'Partially mitigated'
+        '未解决' = 'Unresolved'
+        '已失效' = 'Retired'
+    }
+    $cases = @{}
+    foreach ($index in @('README.md', 'README.en.md')) {
+        $english = $index -eq 'README.en.md'
+        $seen = @{}
+        foreach ($line in (Get-Content -LiteralPath (Join-Path $Root $index) -Encoding utf8)) {
+            if ($line -notmatch '^\|\s*`TRB-\d') { continue }
+            if ($line -cnotmatch '^\|\s*`(TRB-\d{3})`\s*\|[^|]+\|([^|]+)\|\s*\[[^|]+\]\(<([^>]+\.md)>\)\s*\|\s*$') {
+                throw "$index 故障索引行格式不符：$line"
+            }
+            $id, $label, $path = $Matches[1], $Matches[2].Trim().Trim('*'), $Matches[3]
+            if ($seen.ContainsKey($id)) { throw "$index 重复故障编号：$id" }
+            $seen[$id] = $true
+            if ($path -cnotin $Paths -or $path -cnotmatch "($id)-") { throw "$index 未登记或错配的入口：$id" }
+            if ($english) {
+                $record = $cases[$id]
+                if (!$record -or $path -cnotin @($record.Path, ($record.Path -replace '\.md$', '.en.md'))) {
+                    throw "$index 对应的主记录不一致：$id"
+                }
+            }
+
+            # Use the first table only. Older decisions can remain in the revision history.
+            $body = Get-Content -LiteralPath (Join-Path $Root $path) -Raw -Encoding utf8
+            $header = [regex]::Match($body, '(?m)(?:^\|[^\r\n]*\|[ \t]*\r?\n)+').Value
+            $translated = $path.EndsWith('.en.md')
+            $idKey = if ($translated) { 'Case ID|Record' } else { '故障编号' }
+            $statusKey = if ($translated) { 'Status|Resolution|Resolution status' } else { '解决状态' }
+            $rows = [regex]::Matches($header, "(?m)^\| (?:$statusKey) \| ([^|]+) \|")
+            if ($header -cnotmatch ('(?m)^\| (?:' + $idKey + ') \| `' + $id + '` \|') -or $rows.Count -ne 1) {
+                throw "$index 主记录编号或当前状态缺失、重复：$id"
+            }
+            $current = $rows[0].Groups[1].Value.Trim().Trim('*')
+            $state = $null
+            foreach ($key in $states.Keys) {
+                $term = if ($translated) { $states[$key] } else { $key }
+                if ($current -cmatch "^$term(?=[：:(（，。；;,. *]|$)") { $state = $key; break }
+            }
+            $prefix = if ($english -and $state) { $states[$state] } else { $state }
+            if (!$state -or $label -cnotmatch "^$prefix(?=[：:(（，。；;,. *]|$)" -or
+                $current -cmatch "^$term\s*/" -or $label -cmatch "^$prefix\s*/" -or
+                ($english -and $record.Status -cne $state)) {
+                throw "$index 故障索引与案例当前状态不一致：$id"
+            }
+            if (!$english) {
+                $cases[$id] = @{ Path = $path; Status = $state }
+                if ([int]$id.Substring(4) -le 10) {
+                    foreach ($key in @('工具状态','最后核验','证据边界')) {
+                        if (!$header.Contains("| $key |")) { throw "$id 缺少：$key" }
+                    }
+                }
+            }
+            if ($state -eq '已解决') {
+                $fields = if ($translated) { 'Review evidence','Untested scope' } else { '复查依据','未验范围' }
+                foreach ($key in $fields) {
+                    $values = [regex]::Matches($header, "(?m)^\| $key \| ([^|\r\n]*) \|")
+                    if ($values.Count -ne 1) { throw "$id 缺少或重复：$key" }
+                    $value = $values[0].Groups[1].Value.Trim().Trim('*').Trim()
+                    if (!$value -or $value -in $examples -or $value -match '^(待填|待补|TBD|TODO|[-—.]+|<[^>]+>)$') {
+                        throw "$id 复查字段尚未填写：$key"
+                    }
+                }
+            }
+        }
+        foreach ($id in $cases.Keys) {
+            if (!$seen[$id]) { throw "$index 漏登：$id" }
+        }
+    }
+    # Keep the original IDs even if both indexes and a record disappear together.
+    $requiredIds = @(1..18 | ForEach-Object { 'TRB-{0:D3}' -f $_ })
+    foreach ($path in $Paths) {
+        if ($path -cmatch '(TRB-\d{3})-.*\.md$') { $requiredIds += $Matches[1] }
+    }
+    foreach ($id in $requiredIds) {
+        if (!$cases.ContainsKey($id)) { throw "故障索引漏登：$id" }
+    }
+    return $cases
+}
+
+function Test-TroubleshootingKnowledgeBase {
+    $root = Join-Path $repoRoot '故障排查与解决经验'
+    $tracked = @(Get-CheckFiles -Pattern '故障排查与解决经验/*')
+    $paths = @($tracked | ForEach-Object { $_.Substring('故障排查与解决经验/'.Length) })
+    $cases = Test-TroubleshootingIndex -Root $root -Paths $paths
 
     $template = Get-Content -LiteralPath (Join-Path $root '故障记录模板.md') -Raw -Encoding utf8
-    foreach ($required in @('当前没有已验证的解决方案', '已确认事实', '合理推断', '待确认项', '证据登记', '配套工具', '失效与重验条件')) {
+    foreach ($required in @('当前没有已验证的解决方案', '已确认事实', '合理推断', '待确认项', '证据登记', '配套工具', '失效与重验条件', '复查依据', '未验范围')) {
         if (-not $template.Contains($required)) { throw "故障模板缺少：$required" }
     }
 
-    $historicalSplitCase = Get-Content -LiteralPath (Join-Path $root $cases[2].Path) -Raw -Encoding utf8
+    $historicalSplitCase = Get-Content -LiteralPath (Join-Path $root $cases['TRB-003'].Path) -Raw -Encoding utf8
     foreach ($required in @('当前停止条件', '当前暂停真实执行', '当前版本不得照抄执行', '只在完整副本中研究')) {
         if (-not $historicalSplitCase.Contains($required)) {
             throw "TRB-003 缺少历史操作失败关闭说明：$required"
         }
     }
 
-    $tracked = @(Get-CheckFiles -Pattern '故障排查与解决经验/*')
     if ($tracked -match 'stage-a-report\.json$') { throw '本地扫描报告不得被 Git 跟踪。' }
     $forbiddenPatterns = @(
         @{ Pattern = '(?i)[A-Z]:\\Users\\(?!<)'; Label = '真实 Windows 用户路径' },
@@ -1437,7 +1507,7 @@ function Test-TroubleshootingKnowledgeBase {
             throw "真实$($gate.Label)入口没有失败关闭。"
         }
     }
-    Write-Host "Troubleshooting knowledge base: PASS ($($cases.Count) cases)"
+    Write-Host "Troubleshooting knowledge base: PASS ($($cases.Count) indexed cases; structure only, no live repair verification)"
 }
 
 function Invoke-TimedRepositoryCheck {

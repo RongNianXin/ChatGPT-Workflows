@@ -6,6 +6,25 @@
 
 Start with the current capabilities, then view the interfaces. All screenshots below passed privacy review and were explicitly approved by the repository owner. They show captured runs, not acceptance of the current project. Images are optional references, not runtime dependencies; select one to view its original size.
 
+<a id="dialog-trigger"></a>
+## 换窗后，哪些事还需要提醒？ / What still needs a reminder?
+
+在[组件目录](components/dialog-trigger/README.md)运行 `node demo.mjs`。这个离线示例在同一个临时项目中模拟两个窗口，第一轮同时遇到三种变化。
+
+Run `node demo.mjs` in the [component folder](components/dialog-trigger/README.en.md). The offline demo simulates two windows in one temporary project. Three conditions hold on the first turn.
+
+| 条件 / Condition | 首轮提示 / First turn |
+| --- | --- |
+| 隔日跟进到期 / Follow-up due | 复核下一次评审安排 / Check the next review date |
+| 手册从 v1 更新至 v2 / Handbook revision | 核对新版差异 / Review the edits |
+| 试验完成 / Pilot completed | 对照验收条件 / Check the acceptance criteria |
+
+**演示结果：首次 3 条，模拟换窗后新增 0 条。** 示例为每条提示模拟送达回执。实际接入时，只有确认已展示才记送达，结果未知先核对。项目须主动接入并在用户发来新消息时调用组件。没有后台定时器。
+
+**Demo result: 3 prompts, then 0 new prompts after switching windows.** The demo simulates a receipt for each prompt. In use, confirm actual display and investigate uncertain outcomes before retrying. Projects opt in and call the component on a new user message. No background timer runs.
+
+[配置示例 / Example](components/dialog-trigger/example.json) · [离线演示 / Demo](components/dialog-trigger/demo.mjs) · [自动化测试 / Tests](components/dialog-trigger/dialog.test.mjs)
+
 ## 让 AI 少做重复操作 / Less repetitive work for the AI
 
 固定核对已有脚本：比较规则版本与文件摘要、列出变化项、只读分类工作区路径。AI 仍负责理解目标、审查内容和核对权限；只有本实例已有有效阅读证据、来源与依赖未变时，才能复用相应结果。部分路径盘点明确标为不完整，不能据此说整个仓库已经检查完。

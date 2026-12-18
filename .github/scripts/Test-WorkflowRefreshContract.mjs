@@ -1156,6 +1156,60 @@ checks.push(['RTK recovery is not permanent evidence or permission', rtkGuide, [
 checks.push(['RTK ineffective history flag blocks routine business adoption', rtkGuide, ['历史关闭配置在部分已测路径无效', '正式业务接入暂缓', '不将历史库当作原始证据档案']]);
 checks.push(['RTK integration and cost limits stay explicit', rtkGuide, ['不承诺 PowerShell/Codex 透明改写', '真实总 Token/费用收益仍待实测', '不在 iOS 本机运行']]);
 
+// Scope this opt-in to the maintainer's repository. Text checks are not a
+// claim that a host intercepts messages or that another agent confirmed.
+const maintenanceHeading = '## 本项目的工作流体检';
+const projectRules = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8').replace(/\r\n?/g, '\n');
+const retirement = read('06-复盘与优化规则.md');
+function hasMaintenanceGate(project, history) {
+  const section = ruleSection(project, maintenanceHeading);
+  const anchor = '<a id="rule-retirement"></a>';
+  return project.split(maintenanceHeading + '\n').length === 2 &&
+    ['ChatGPT Workflows', '不随公共工作流下放', '升级', '体检', '检查', '迭代', '优化', '先问一次', '确认后才启动整轮',
+      '只读选择不含修改', '未答或拒绝不启动', '单项检查', '引用举例和否定不触发',
+      '未参与规划和修改的子 Agent', '总指挥工作流/第二代总指挥的工作模式/06-复盘与优化规则.md#rule-retirement)']
+      .every(term => section.includes(term)) &&
+    history.split(anchor).length === 2 &&
+    history.includes(anchor + '\n### 按需时效核验与退役\n') &&
+    ruleSection(history, '### 按需时效核验与退役').includes('退役先核对入站引用');
+}
+if (!hasMaintenanceGate(projectRules, retirement)) throw Error('Missing project maintenance confirmation or retirement target');
+for (const [before, after] of [
+  ['不随公共工作流下放', '随公共工作流下放'],
+  ['先问一次', ''],
+  ['确认后才启动整轮', '无需确认即可启动整轮'],
+  ['未答或拒绝不启动', '未答或拒绝也启动'],
+  ['引用举例和否定不触发', '引用举例和否定也触发'],
+  ['#rule-retirement)', '#missing-retirement)'],
+  [maintenanceHeading, '## Unrelated']
+]) {
+  const changed = projectRules.replace(before, after);
+  if (hasMaintenanceGate(changed, retirement)) throw Error('Maintenance mutation escaped: ' + before);
+}
+if (hasMaintenanceGate(projectRules, retirement.replace('<a id="rule-retirement"></a>', '')))
+  throw Error('Missing retirement anchor escaped');
+const quickStart = read('总指挥轻量交接启动配置.md');
+const overview = read('00-第二代工作流总览.md');
+checks.push(
+  ['multi-goal entry keeps independent work available', overview, ['逐项分流', '仅暂停待确认事项', '复杂任务另由独立子 Agent 终验']],
+  ['handoff does not depend on archival or stale readiness', quickStart,
+    ['归档也不能替代操作者当次停旧和转权确认', '不能只补记就切换', '生成新候选并回读通过后']],
+  ['material preparation does not bind a future recipient', read('10-自动状态索引规范.md'), ['1C/1E 不等待或预绑定接收方', '1D/1F 再按各自要求核验实际接收身份']],
+  ['overview separates profile writing from project succession', overview, ['项目换任不转移画像写权']],
+  ['handoff references the registered profile writer', read('07-总指挥交接记录模板.md'), ['根级画像写者登记安全指针及核验结果']],
+  ['quota and Goal table point to the live controls', resourcePolicy, ['#scenario-goal-pause-recovery)', '平台预警或耗尽信号仍触发保护', '默认上限按 5.3']],
+  ['application choice remains distinct from isolation', runtimeFailureDocuments.tools, ['仅在其他适配途径不可用时作为最后备选', '不改变工具优先级']]
+);
+for (const [text, stale] of [
+  [quickStart, '旧总指挥尚未归档只表示尚不能完成最终切换'],
+  [quickStart, '兼容更新只保留候选并补记'],
+  [overview, '由当前总指挥默认统一写入'],
+  [read('07-总指挥交接记录模板.md'), '画像写者：当前总指挥'],
+  [read('11-操作者协作画像规范.md'), '待总指挥合并'],
+  [read('10-自动状态索引规范.md'), '预定接收 AI/任务'],
+  [resourcePolicy, '本轮使用上限默认 20 个百分点']
+]) if (text.includes(stale)) throw Error('Contradictory guidance: ' + stale);
+
 for (const [name, text, needles] of checks) {
   const missing = needles.filter(needle => !text.includes(needle));
   if (missing.length) { failed += 1; console.error(`FAIL: ${name}: missing ${missing.join(', ')}`); }
@@ -1560,7 +1614,6 @@ if (attrs.status !== 0 || fields.length !== managedPaths.length * 3 + 1 || manag
   process.exit(1);
 }
 console.log(`Managed checkout line endings: PASS (${managedPaths.length} files)`);
-console.log(`Workflow refresh contract: PASS (${checks.length} cases)`);
 // These offline fixtures demonstrate observable Git/runtime counterexamples;
 // they do not prove a live agent or another member followed the prose above.
 const syncFixture = synthetic.runSync(process.execPath, [path.join(root, '.github/scripts/Test-SyncScenarios.mjs')],
@@ -1601,3 +1654,4 @@ if (query.map(item => `${item.id}:${item.status}`).join(',') !== 'A:OPEN,B:OPEN'
   process.exit(1);
 }
 console.log('Active-request steering fixtures: PASS (additive, scoped cancellation, query-resume)');
+console.log(`Workflow refresh contract: PASS (${checks.length} text checks plus offline fixtures)`);
