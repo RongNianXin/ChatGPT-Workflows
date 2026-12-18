@@ -16,7 +16,7 @@ import { planAuthorityRecovery, recoverCommanderAuthority, rollbackCommanderAuth
 import { verifyHandoffCandidate } from './Verify-Handoff-Candidate.mjs';
 import { adoptReceiverState, deriveReceiverAdoption } from './Receiver-State-Adoption.mjs';
 import { fixture as receiverFixture } from './Test-Receiver-State-Adoption.mjs';
-import { enterSyntheticSuite, authoritySuiteBudget, authorityWorkerBudget } from './SyntheticTestRuntime.mjs';
+import { enterSyntheticSuite, authoritySuiteBudget, authorityWorkerBudget, authorityParallelOrder } from './SyntheticTestRuntime.mjs';
 const suiteBudget = authoritySuiteBudget(process.argv.length !== 2);
 const synthetic = await enterSyntheticSuite(import.meta.url, { timeoutMs: suiteBudget });
 
@@ -1514,7 +1514,7 @@ if (process.argv.length === 2) {
     'control-only CLI inspect is read-only and commit keeps its limited result'
   ];
   for (const name of cliCases) assert.ok(names.includes(name), name);
-  const parallelCases = names.filter(name => !cliCases.includes(name));
+  const parallelCases = authorityParallelOrder(names, cliCases);
   const waiting = new Set(), failures = [];
   async function runCase(name) {
     const timeoutMs = authorityWorkerBudget(synthetic.remaining(suiteBudget));
@@ -1524,10 +1524,15 @@ if (process.argv.length === 2) {
     }
     waiting.add(name);
     progress([...waiting].join('、'));
-    const result = await synthetic.runNode([fileURLToPath(import.meta.url), '--only-check', name], {
-      timeoutMs
-    });
-    waiting.delete(name);
+    let result;
+    try {
+      result = await synthetic.runExactCase(import.meta.url, name, timeoutMs);
+    } catch (error) {
+      failures.push(name + ': ' + error.message);
+      return;
+    } finally {
+      waiting.delete(name);
+    }
     // Nested assertions can print their own PASS lines. Only the final
     // named case receipt and the one-case suite total certify this worker.
     const output = result.stdout.trimEnd().split(/\r?\n/);
@@ -1535,8 +1540,8 @@ if (process.argv.length === 2) {
     const totals = output.filter(line => line.startsWith('Authority recovery tests passed:'));
     const complete = totals.length === 1 && totals[0] === 'Authority recovery tests passed: 1' &&
       output.filter(line => line === receipt).length === 1 && output.indexOf(receipt) < output.indexOf(totals[0]);
-    if (result.error || result.status !== 0 || result.signal || !complete) {
-      failures.push(name + ': ' + (result.error || result.stderr.slice(-1800) || 'incomplete output') + '; evidence: ' + result.evidence);
+    if (result.error || result.status !== 0 || result.signal || result.cleanup || !complete) {
+      failures.push(name + ': ' + (result.error || result.stderr.slice(-1800) || 'incomplete output') + (result.cleanup ? '; cleanup: ' + JSON.stringify(result.cleanup) : '') + '; evidence: ' + result.evidence);
     } else {
       passed++;
       console.log('PASS: ' + name);

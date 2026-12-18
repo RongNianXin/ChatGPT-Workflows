@@ -94,6 +94,12 @@ function fixture(external = false, overrides = {}, englishDeclarations = false, 
 }
 const versionsOnly = process.argv.includes('--versions-only');
 let passed = 0;
+function recordPass(name) {
+  passed++;
+  console.log('PASS: ' + name);
+  // The group's own watchdog cannot observe the outer batch's progress.
+  process.send?.({ type: 'test-milestone' });
+}
 const resumeAt = process.argv.indexOf('--from-check');
 const resumeName = resumeAt < 0 ? null : process.argv[resumeAt + 1];
 assert.ok(resumeAt < 0 || resumeName, 'missing --from-check name');
@@ -104,7 +110,7 @@ function check(name, fn, versionCase = false) {
   if (versionsOnly && !versionCase) return;
   if (!resumeReached) { if (name !== resumeName) return; resumeReached = true; }
   if (process.argv.includes('--repair-only') && !/repair/i.test(name)) return;
-  runTimedCase(name, fn); passed++; console.log(`PASS: ${name}`);
+  runTimedCase(name, fn); recordPass(name);
 }
 
 check('repair preserves frozen version5 bytes and version6 through version9 golden bytes', () => {
@@ -767,7 +773,7 @@ async function compete() {
     assert.equal(readChain(f.sealDirectory).records.length, 1);
     assert.equal(readChain(second).records.length, 1);
   });
-  passed++; console.log('PASS: ' + competitionNames[0]);
+  recordPass(competitionNames[0]);
   const winner = await synthetic.runNode([entry, 'commit', firstConfig], { cwd: root, timeoutMs: 60000 });
   assert.equal(winner.error, null, winner.error);
   assert.equal(winner.status, 0, winner.stderr);
@@ -787,7 +793,7 @@ async function compete() {
   assert.equal(identity.generation, 2); assert.equal(identity.writer_id, first.recipient.writerId);
   assert.equal(identity.platform_task_id, first.recipient.platformTaskId);
   assert.equal(readChain(second).records.length, 1);
-  passed++; console.log('PASS: ' + competitionNames[1]);
+  recordPass(competitionNames[1]);
 }
 assert.ok(resumeReached, 'unknown --from-check name');
 if (listing) { for (const name of competitionNames) console.log('CASE: ' + name); }

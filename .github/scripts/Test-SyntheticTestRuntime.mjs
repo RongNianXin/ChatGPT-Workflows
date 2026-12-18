@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { enterSyntheticSuite, syntheticGitEnvironment, progressWatch, authoritySuiteBudget, authorityWorkerBudget } from './SyntheticTestRuntime.mjs';
+import { runRecoveryRoutes, authorityParallelOrder, enterSyntheticSuite, syntheticGitEnvironment, progressWatch, authoritySuiteBudget, authorityWorkerBudget } from './SyntheticTestRuntime.mjs';
 
 const synthetic = await enterSyntheticSuite(import.meta.url, { timeoutMs: 45000 });
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -35,6 +35,70 @@ await check('authority aggregate, case cap and cleanup reserve are independent',
   assert.equal(authorityWorkerBudget(9000), 0);
 });
 const fixture = fs.mkdtempSync(path.join(synthetic.artifacts, 'small-fixture-'));
+await check('authority long case starts first without changing exclusions or coverage', () => {
+  const slow = 'next normal material and takeover work after authority recovery';
+  const list = ['solo', 'small', slow, 'other', 'cli'];
+  assert.deepEqual(authorityParallelOrder(list, ['solo','cli']), [slow,'small','other']);
+  assert.deepEqual(list, ['solo', 'small', slow, 'other', 'cli']);
+  assert.throws(() => authorityParallelOrder(['small'], []));
+});
+await check('bounded route scheduling, missing or misleading receipts and drain on failure', async () => {
+  const list = Array.from({length:17}, (_,i) => 'route ' + i);
+  const ok = name => ({status:0, stdout:'ROUTE_OK ' + name + '\n'});
+  const noop = () => {};
+  for (const cpu of [1, 3, 4, 32]) {
+    let peak=0, live=0;
+    const observed = [];
+    const result = await runRecoveryRoutes(list, cpu, async name => {
+      peak = Math.max(peak, ++live);
+      await new Promise(resolve => setImmediate(resolve));
+      live--;
+      return ok(name);
+    }, count => observed.push(count));
+    assert.equal(peak, cpu >= 4 ? 2 : 1);
+    assert.deepEqual(result.map(x => x.name),list);
+    assert.ok(result.every(x => x.status === 'PASS'));
+    assert.equal(observed.length, 17);
+  }
+  for (const bad of [{status:1},{error:'timeout'},{signal:'SIGTERM'},{stdout:''},
+    {stdout:'ROUTE_OK other'},{stdout:'ROUTE_OK route 0\nROUTE_OK route 0'}]) {
+    let drained = false;
+    const result = await runRecoveryRoutes(list, 4, async name => {
+      if (name === list[0]) return {...ok(name), ...bad};
+      await new Promise(resolve => setImmediate(resolve));
+      drained = true;
+      return ok(name);
+    }, noop);
+    assert.ok(drained);
+    assert.deepEqual(result.slice(0,3).map(x=>x.status), ['FAIL','PASS','NOT_RUN']);
+  }
+  const cleanup = {confirmed:false, problems:['child still running']};
+  const [timeout] = await runRecoveryRoutes(list, 1, async name =>
+    ({...ok(name), status:null, error:'timeout', cleanup, evidence:'fixture-directory'}), noop);
+  assert.equal(timeout.status,'FAIL');
+  assert.match(timeout.error,/timeout/);
+  assert.equal(timeout.evidence,'fixture-directory');
+  assert.deepEqual(timeout.cleanup,cleanup);
+  for (const wrong of [list.slice(1),list.map(()=>list[0])])
+    await assert.rejects(runRecoveryRoutes(wrong, 4, ok, noop));
+});
+await check('exact worker receives only its named case and an isolated Git configuration', async () => {
+  const script = path.join(fixture, 'route-check.mjs');
+  fs.writeFileSync(script, [
+    'import { enterSyntheticSuite } from ' + JSON.stringify(new URL('./SyntheticTestRuntime.mjs',import.meta.url).href),
+    'const rt = await enterSyntheticSuite(import.meta.url)',
+    'if(process.argv.length !== 4 || process.argv[2] !== "--only-check" || process.env.GIT_CONFIG_NOSYSTEM !== "1") throw Error("bad case")',
+    'console.log("ROUTE_OK " + process.argv[3])'
+  ].join(';'));
+  const r = await synthetic.runExactCase(pathToFileURL(script), 'test route');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'ROUTE_OK test route');
+  const capped = await synthetic.runExactCase(pathToFileURL(script), 'short cap', 3000);
+  assert.equal(capped.status, 0, capped.stderr);
+  const started = JSON.parse(fs.readFileSync(path.join(capped.evidence, 'started.json'), 'utf8'));
+  assert.ok(started.limit > 0 && started.limit <= 3000);
+  assert.throws(() => synthetic.runExactCase(pathToFileURL(script), 'bad cap', 0), /case timeout/);
+});
 const hashState = directory => fs.readdirSync(directory).sort().map(name => [name, fs.readFileSync(path.join(directory, name), 'utf8')]);
 
 await check('timed cases announce entry and preserve original errors and PASS ownership', () => {

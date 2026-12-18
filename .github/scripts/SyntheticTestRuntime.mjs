@@ -16,6 +16,50 @@ const positive = (value, label) => {
 export const authoritySuiteBudget = filtered => filtered ? 1800000 : 3600000;
 export const authorityWorkerBudget = left => Math.max(0, Math.min(1800000, left) - 10000);
 
+// Keep exclusive CLI cases out of this queue. The slow final recovery used
+// to occupy the last worker alone for over nine minutes.
+export function authorityParallelOrder(names, exclusive) {
+  const queue = names.filter(n => !exclusive.includes(n));
+  const slow = queue.indexOf('next normal material and takeover work after authority recovery');
+  if (slow < 0) throw Error('Missing long authority recovery case');
+  queue.unshift(...queue.splice(slow, 1));
+  return queue;
+}
+
+// Each route owns its repository, journal and child process. Only the parent
+// emits the aggregate result, in registration order, after draining both lanes.
+export async function runRecoveryRoutes(names, cpuCount, launch, report) {
+  if (names.length !== 17 || new Set(names).size !== names.length || names.some(n => !n))
+    throw Error('Expected exactly 17 distinct recovery routes');
+  const outcomes = names.map(name => ({name, status:'NOT_RUN'}));
+  let next = 0, completed = 0, failed = false;
+  async function lane() {
+    while (!failed && next < names.length) {
+      const item = outcomes[next++];
+      try {
+        const result = await launch(item.name);
+        const receipts = result.stdout.split(/\r?\n/).filter(l => l.startsWith('ROUTE_OK '));
+        if (result.error || result.status !== 0 || result.signal || result.cleanup ||
+            receipts.length !== 1 || receipts[0] !== 'ROUTE_OK ' + item.name) {
+          item.evidence = result.evidence ?? null;
+          item.cleanup = result.cleanup ?? null;
+          item.exit = result.status;
+          item.signal = result.signal;
+          throw Error('Invalid route result: ' + (result.error || item.name));
+        }
+        item.status = 'PASS';
+        report(++completed, item.name);
+      } catch (error) {
+        failed = true;
+        item.status = 'FAIL';
+        item.error = error.message;
+      }
+    }
+  }
+  await Promise.all(Array.from({length:cpuCount >= 4 ? 2 : 1}, lane));
+  return outcomes;
+}
+
 // Monotonic milestones only. A heartbeat, repeated line or sibling cannot
 // extend the current wait. This is an observation trigger, not a timeout.
 export function progressWatch(start, interval = 600000) {
@@ -156,7 +200,7 @@ function createRuntime(artifacts, timeoutMs) {
         if (m?.type === 'test-progress') watch.advance(m.completed, performance.now());
       });
     }
-    if (options.ipc) child.on('message', m => {
+    if (options.ipc && !options.quietProgress) child.on('message', m => {
       if (m?.type !== 'test-progress' || done || closing) return;
       clearInterval(reminder);
       const prefix = m.label + '：' + (m.countLabel || '已完成 ') + m.completed + '/' + m.total;
@@ -199,6 +243,17 @@ function createRuntime(artifacts, timeoutMs) {
     child.once('close', (status, signal) => { if (!closing) finish(status, signal); });
   });
   runtime.runNode = (args, options) => runtime.run(process.execPath, args, options);
+  // A supervised worker, without a second detached supervisor between
+  // this owner and the exact case it must time out and clean up.
+  runtime.runExactCase = (url, name, cap = timeoutMs) => {
+    if (!name || typeof name !== 'string') throw Error('Missing case name');
+    const limit = Math.min(positive(cap, 'case timeout'), remaining(timeoutMs) - 10000);
+    if (limit <= 0) throw Error('No remaining case budget before cleanup');
+    const file = fs.realpathSync(fileURLToPath(url));
+    const config = Buffer.from(JSON.stringify({file, artifacts:makeArtifacts(file), timeoutMs:limit})).toString('base64url');
+    return runtime.runNode([self, '--synthetic-worker', config, '--only-check', name],
+      { timeoutMs:limit, ipc:true, suite:file, quietProgress:true });
+  };
   return runtime;
 }
 function makeArtifacts(suiteFile) {

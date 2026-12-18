@@ -5,10 +5,14 @@ import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { canonicalTakeoverPrompt, verifyRuleManifest } from './Prepare-Handoff.mjs';
-import { classifyContractChanges, selectCandidate, classifyNavigationChanges, inspectRepositoryValidationScope, manualPath, metadataPath,
+import { unsafeGitEnvironment, fullSnapshot, classifyContractChanges, selectCandidate, classifyNavigationChanges, inspectRepositoryValidationScope, manualPath, metadataPath,
   manifestPath, versionPaths, recordPaths, navigationRecord } from './Inspect-RepositoryValidationScope.mjs';
 import { scenarioCatalog, validateOperatorManual } from './Test-OperatorManualReferences.mjs';
 
+// This file creates and commits only synthetic fixtures. Refuse redirected
+// Git commands even when run directly without the PowerShell entry.
+if (unsafeGitEnvironment())
+  throw Error('Unsafe Git environment for scope fixtures');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const oldManual = '# Manual\n\n## 目录\n1. [场景七](#scenario-general)\n\n## 快速上手\nBody and permissions unchanged\n';
@@ -106,6 +110,14 @@ for (const [name,edit] of [
   assert.equal(validateOperatorManual(altered,scenarioCatalog(altered),{...realMetadata,manual_sha256:sha(Buffer.from(altered))}).status,'FAIL');
 });
 
+check('standalone scope tests reject a redirected Git index before fixture setup',()=>{
+  const r=spawnSync(process.execPath,[fileURLToPath(import.meta.url)],{env:{...process.env,
+    GIT_INDEX_FILE:path.join(root,'.codex-manual-cache','forbidden-test-index')},
+    encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.notEqual(r.status,0);
+  assert.match(r.stderr,/Unsafe Git environment for scope fixtures/);
+  assert.doesNotMatch(r.stdout,/PASS/);
+});
 const parent=path.join(root,'.codex-manual-cache','validation-scope-tests');
 fs.mkdirSync(parent,{recursive:true});
 execFileSync('git',['-C',root,'check-ignore','--quiet','--',parent]);
@@ -129,7 +141,62 @@ check('live handoff rule binding, exact 1D anchors and conditional permission',(
   assert.throws(()=>canonicalTakeoverPrompt(sample),/canonical 1D prompt/);
 });
 write(manualPath,oldManual);write('runtime.mjs','old\n');
-git(['add','--',manualPath,'runtime.mjs']);git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','baseline']);
+const pair=['README.md','README.en.md'];
+for (const p of pair) write(p,'same old body\n');
+git(['add','--',manualPath,'runtime.mjs',...pair]);git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','baseline']);
+check('direct snapshots reject Git overrides, subdirectories and hidden index flags',()=>{
+  const r=spawnSync(process.execPath,[path.join(root,'.github/scripts/Inspect-RepositoryValidationScope.mjs'),'--snapshot'],
+    {env:{...process.env,GIT_INDEX_FILE:path.join(fixture,'synthetic-index')},encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.notEqual(r.status,0);
+  assert.match(r.stderr,/Unsafe Git environment for snapshot/);
+  assert.throws(()=>fullSnapshot(path.dirname(path.join(fixture,manualPath))),/root mismatch/);
+  for(const flag of ['assume-unchanged','skip-worktree']){
+    git(['update-index','--'+flag,'--','runtime.mjs']);
+    try { assert.throws(()=>fullSnapshot(fixture),/Index flags/); }
+    finally { git(['update-index','--no-'+flag,'--','runtime.mjs']); }
+  }
+});
+check('full snapshot binds index, working bytes, deletion and approved extras only',()=>{
+  const original=fullSnapshot(fixture);
+  write('runtime.mjs','edit\n');
+  const work=fullSnapshot(fixture);
+  assert.notEqual(work,original);
+  git(['add','--','runtime.mjs']);
+  assert.notEqual(fullSnapshot(fixture),work);
+  write('runtime.mjs','old\n');
+  git(['add','--','runtime.mjs']);
+  fs.unlinkSync(path.join(fixture,'runtime.mjs'));
+  assert.notEqual(fullSnapshot(fixture),original);
+  write('runtime.mjs','old\n');
+  write('extra.txt','a');
+  assert.equal(fullSnapshot(fixture),original);
+  const extra=fullSnapshot(fixture,['extra.txt']);
+  write('extra.txt','b');
+  assert.notEqual(fullSnapshot(fixture,['extra.txt']),extra);
+  assert.throws(()=>fullSnapshot(fixture,['../outside']));
+  fs.unlinkSync(path.join(fixture,'extra.txt'));
+});
+check('no tracked changes does not request a full test or certify a push',()=>{
+  const clean=inspectRepositoryValidationScope(fixture);
+  assert.equal(clean.profile,'NoTrackedChanges');
+  assert.equal(clean.candidate_sha256,undefined);
+  assert.equal(inspectRepositoryValidationScope(fixture,{additionalPaths:['explicit']}).profile,'Full');
+});
+check('batch preserves distinct staged bytes, shared blobs, UTF-8 and header-like lines',()=>{
+  write(pair[0],'中文\n123 blob 7\n');
+  write(pair[1],'different body');
+  const a=inspectRepositoryValidationScope(fixture);
+  assert.equal(a.profile,'Contracts');
+  assert.equal(a.changed_count,2);
+  git(['add','--',...pair]);
+  const b=inspectRepositoryValidationScope(fixture);
+  assert.equal(b.profile,'Contracts');
+  assert.notEqual(a.candidate_sha256,b.candidate_sha256);
+  write(pair[1],'third body');
+  assert.equal(inspectRepositoryValidationScope(fixture).profile,'Blocked');
+  for (const p of pair) write(p,'same old body\n');
+  git(['add','--',...pair]);
+});
 write(manualPath,newManual);
 check('real unstaged Git navigation change qualifies',()=>assert.equal(inspectRepositoryValidationScope(fixture).profile,'Navigation'));
 git(['add','--',manualPath]);
@@ -161,6 +228,18 @@ const plan=mode=>{
   const r=spawnSync('pwsh',['-NoProfile','-File',path.join(fixture,'.github/scripts/Test-Repository.ps1'),'-Mode',mode,'-PlanOnly'],{encoding:'utf8',windowsHide:true,timeout:30000});
   assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout);
 };
+check('Auto with no tracked changes returns a non-certifying plan and refuses empty execution',()=>{
+  write(manualPath,oldManual);
+  const empty=plan('Auto');
+  assert.equal(empty.profile,'NoTrackedChanges');
+  assert.equal(empty.dedicated_full_test_required,false);
+  const result=spawnSync('pwsh',['-NoProfile','-File',path.join(fixture,'.github/scripts/Test-Repository.ps1'),'-Mode','Auto'],{encoding:'utf8',windowsHide:true,timeout:30000});
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/NO_TRACKED_CHANGES/);
+  assert.doesNotMatch(result.stdout,/PASS/);
+  assert.equal(plan('Full').profile,'Full');
+  write(manualPath,newManual);
+});
 check('real PowerShell Auto selects navigation with PlanOnly',()=>assert.equal(plan('Auto').profile,'Navigation'));
 check('real PowerShell default/full keeps complete selection',()=>assert.equal(plan('Full').profile,'Full'));
 write(manualPath,oldManual.replace('Body','Reworded body'));

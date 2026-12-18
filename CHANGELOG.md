@@ -1,5 +1,17 @@
 # 变更记录
 
+## 2026-12-18 全面测试的可靠性
+
+检查开始和结束时核对同一批文件。模拟测试拒绝 Git 环境重定向，权限恢复减少一层进程，保留单项超时和失败记录。直接接管的锁竞争组改为单独运行，逐项报告完成进度。
+
+Full checks compare their inputs at the start and finish. Scope fixtures reject Git redirection. Authority tests use one fewer process per case while retaining time limits and failure records. Direct handoff runs its lock tests in isolation and reports individual completions.
+
+## 2026-12-17 同步准备与恢复检查
+
+普通同步批量核对已知文件，区分没有跟踪改动和已经推送。权限恢复先做耗时较长的独立案例，Windows 上交接恢复最多同时检查两组，仍逐项核验结果。
+
+Routine sync checks read known files in batches and distinguish an unchanged working tree from a completed push. Authority recovery starts the slow independent case earlier. On Windows, handoff recovery runs up to two isolated cases at a time and verifies every result.
+
 ## 2026-12-16 全面测试单独安排
 
 本地全检改为先看范围，在确认的专轮中加 `-DedicatedFullTest`。旧无参调用会停止并提示。保留短检查和云端全检，补充工作流低耦合原则及首次汇报的通俗解释要求。

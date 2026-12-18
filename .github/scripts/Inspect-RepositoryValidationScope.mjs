@@ -146,10 +146,84 @@ export function selectCandidate(selection, reviewSha) {
   return {...selection, ...full('Review listed diffs before using Contracts'), review_required:true};
 }
 
+// Bound the number of Git launches without reusing observations across requests.
+// Only ordinary tracked contract files reach this point. Parse object bodies
+// by byte count, not lines (content can include any protocol-looking text).
+function batchSources(git, head, paths) {
+  const records = (args, pattern) => {
+    const rows = new TextDecoder('utf8', {fatal:true}).decode(git(args)).split('\0');
+    if (rows.pop() !== '' || rows.length !== paths.size) throw Error('Incomplete path list');
+    const refs = new Map();
+    for (const row of rows) {
+      const hit = pattern.exec(row);
+      if (!hit || !paths.has(hit[2]) || refs.has(hit[2])) throw Error('Unexpected entry');
+      refs.set(hit[2],hit[1]);
+    }
+    return refs;
+  };
+  const base = records(['ls-tree','-r','-z',head,'--',...paths], /^100644 blob ([0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/u);
+  const index = records(['ls-files','--stage','-z','--',...paths], /^100644 ([0-9a-f]{40}|[0-9a-f]{64}) 0\t(.+)$/u);
+  const ids = [...new Set([...base.values(), ...index.values()])];
+  const bytes = git(['cat-file','--batch'], ids.join('\n') + '\n');
+  const blobs = new Map();
+  let pos = 0;
+  for (const id of ids) {
+    const eol = bytes.indexOf(10,pos);
+    if (eol < 0) throw Error('Missing header');
+    const match = /^([0-9a-f]+) blob (\d+)$/u.exec(bytes.toString('utf8',pos,eol));
+    if (!match || match[1] !== id) throw Error('Wrong object');
+    const end = eol + 1 + Number(match[2]);
+    if (bytes[end] !== 10) throw Error('Bad blob size');
+    blobs.set(id,bytes.subarray(eol + 1,end));
+    pos = end + 1;
+  }
+  if (pos !== bytes.length) throw Error('Extra data');
+  return p => ({before:blobs.get(base.get(p)),staged:blobs.get(index.get(p))});
+}
+
+export const unsafeGitEnvironment = () => Object.keys(process.env).some(k => /^GIT_(?!TERMINAL_PROMPT$|OPTIONAL_LOCKS$|PAGER$)/i.test(k));
+
+// Bind full-suite receipts to HEAD, the exact index and the files tested.
+// Untracked files enter only through the separately approved additional list.
+export function fullSnapshot(root, extras = []) {
+  if (unsafeGitEnvironment()) throw Error('Unsafe Git environment for snapshot');
+  const git = args => execFileSync('git', ['--no-pager','-C',root,...args],
+    {windowsHide:true,timeout:15000,maxBuffer:8*1024*1024});
+  if (fs.realpathSync(root) !== fs.realpathSync(git(['rev-parse','--show-toplevel']).toString('utf8').trim()))
+    throw Error('Repository root mismatch');
+  if (git(['ls-files','-v','-z']).toString('utf8').split('\0').some(row => row && !row.startsWith('H ')))
+    throw Error('Index flags may hide working changes');
+  const index = git(['ls-files','--stage','-z']);
+  const rows = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(index).split('\0');
+  if (rows.pop() !== '') throw Error('Incomplete index');
+  const names = rows.map(row => {
+    const match = /^100(?:644|755) [a-f0-9]{40,64} 0\t(.+)$/u.exec(row);
+    if (!match) throw Error('Unsupported or unmerged index entry');
+    return match[1];
+  });
+  const files = [...names,...extras].map((name,i) => {
+    const parts = name.split('/');
+    if (parts.some(p => !p || p === '.' || p === '..' || /[:\\]/.test(p)) ||
+        /^(其他资料|全局提示词（严禁AI自动修改）|\.git)$/i.test(parts[0]) ||
+        /自用.*\.docx$/i.test(parts.at(-1))) throw Error('Invalid full validation path');
+    let p = root;
+    for (const part of parts) {
+      p = path.join(p,part);
+      const stat = fs.lstatSync(p,{throwIfNoEntry:false});
+      if (!stat && i < names.length) return [name,null];
+      if (!stat || stat.isSymbolicLink()) throw Error('Linked or missing input');
+    }
+    const stat = fs.statSync(p);
+    if (!stat.isFile()) throw Error('Expected regular file');
+    return [name,stat.mode,hash(fs.readFileSync(p))];
+  });
+  return hash(JSON.stringify([git(['rev-parse','--verify','HEAD']).toString().trim(),hash(index),files]));
+}
+
 export function inspectRepositoryValidationScope(root, { additionalPaths = [], reviewSha } = {}) {
-  const git = args => execFileSync('git', ['--no-pager', '-C', root, ...args], { windowsHide: true, timeout: 15000, maxBuffer: 8 * 1024 * 1024 });
+  const git = (args, input) => execFileSync('git', ['--no-pager', '--literal-pathspecs', '-C', root, ...args], { input, windowsHide: true, timeout: 15000, maxBuffer: 8 * 1024 * 1024 });
   try {
-    if (Object.keys(process.env).some(k => /^GIT_(?!TERMINAL_PROMPT$|OPTIONAL_LOCKS$|PAGER$)/i.test(k))) return full('Git environment overrides require full validation');
+    if (unsafeGitEnvironment()) return full('Git environment overrides require full validation');
     if (fs.realpathSync(root) !== fs.realpathSync(git(['rev-parse', '--show-toplevel']).toString('utf8').trim())) return full('Repository root mismatch');
     const head = git(['rev-parse', '--verify', 'HEAD^{commit}']).toString('utf8').trim();
     const hiddenIndexFlags = git(['ls-files', '-v', '-z']).toString('utf8').split('\0').filter(Boolean).some(line => !line.startsWith('H '));
@@ -164,6 +238,8 @@ export function inspectRepositoryValidationScope(root, { additionalPaths = [], r
     if (hiddenIndexFlags) return { profile: 'Blocked', reason: 'Index flags may hide working changes; candidate consistency cannot be certified' };
     if (additionalPaths.length) return full('Explicit new files require full validation');
     const untrackedExcluded = git(['ls-files', '--others', '--exclude-standard', '-z']).toString('utf8').split('\0').filter(Boolean).length;
+    if (!paths.size) return {profile:'NoTrackedChanges', head, untracked_excluded:untrackedExcluded,
+      reason:'No tracked changes. Check untracked files and unpushed commits separately. No checks certified.'};
     if ([...paths].some(p => !contracts.has(p))) return { ...full('Changed path outside contract scope'), untracked_excluded: untrackedExcluded };
     if (git(['diff','--no-ext-diff','--no-textconv','--no-renames','--summary','HEAD','--']).length)
       return full('Addition, removal or file mode change');
@@ -177,13 +253,10 @@ export function inspectRepositoryValidationScope(root, { additionalPaths = [], r
       return fs.readFileSync(current);
     };
     const changes = [];
+    const sources = batchSources(git, head, paths);
     for (const p of paths) {
-      const tree = git(['ls-tree', 'HEAD', '--', p]).toString('utf8');
-      const mode = tree.match(/^(\d+) /)?.[1];
-      const index = git(['ls-files', '--stage', '--', p]).toString('utf8');
-      if (!mode || !index.startsWith('100644 ') || !/ 0\t/.test(index)) return full('Unmerged, missing or special index entry');
-      const after = readCurrent(p), before = git(['show', 'HEAD:' + p]);
-      const staged = git(['show', ':' + p]);
+      const {before,staged} = sources(p);
+      const after = readCurrent(p), mode = '100644';
       if (!staged.equals(before) && !staged.equals(after)) return {profile:'Blocked',reason:'Staged and working changes disagree'};
       if (before.equals(after) && !staged.equals(before)) return {profile:'Blocked',reason:'Staged changes hidden by worktree'};
       changes.push({ path: p, before, after, mode, staged_sha256: hash(staged) });
@@ -194,14 +267,18 @@ export function inspectRepositoryValidationScope(root, { additionalPaths = [], r
     return selectCandidate({ ...selection, head, changed_count: paths.size, untracked_excluded: untrackedExcluded,
       candidate_sha256: hash(JSON.stringify({ head, changes: changes.map(c => [c.path, hash(c.before), hash(c.after), c.staged_sha256]), fingerprints })),
       coverage: 'Tracked HEAD/index/worktree candidate only; untracked files are not approved for staging or publication' }, reviewSha);
-  } catch { return full('Repository evidence unavailable or ambiguous'); }
+  } catch {
+    return fs.existsSync(root) ? {profile:'Blocked',reason:'Cannot verify repository state. Check Git reads and the index before retrying.'}
+      : full('Repository evidence unavailable or ambiguous');
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const flags = process.argv.slice(2);
   const review = flags.find(a => /^--review=[0-9a-f]{64}$/.test(a));
-  if (flags.some(a => a !== '--additional-files' && a !== review)) { console.error('usage: node Inspect-RepositoryValidationScope.mjs [--additional-files] [--review=SHA256]'); process.exitCode = 2; }
+  if (flags[0] === '--snapshot') console.log(fullSnapshot(root,flags.slice(1)));
+  else if (flags.some(a => a !== '--additional-files' && a !== review)) { console.error('usage: node Inspect-RepositoryValidationScope.mjs [--additional-files] [--review=SHA256]'); process.exitCode = 2; }
   else console.log(JSON.stringify(inspectRepositoryValidationScope(root, {
     additionalPaths: flags.includes('--additional-files') ? ['explicit'] : [], reviewSha:review?.slice(9)
   })));

@@ -50,10 +50,14 @@ export async function runBatch(runtime, notify = message => process.send?.(messa
     notify({ type: 'test-progress', label: '直接接管', countLabel: '用例已回报（整批另行核验） ', completed: completed.size, total,
       waiting: [...active.values()].join('、') });
   }
-  let cursor = 0;
-  async function lane() {
-    while (cursor < groups.length) {
-      const index = cursor++;
+  // The real CLI lock contest has a fixed 60-second command deadline.
+  // Keep it out of contention without resetting the shared batch clock.
+  const exclusive = groups.findIndex(g => g.id === 'authorization-and-locks');
+  if (exclusive < 0) throw Error('Missing exclusive lock group');
+  const pending = groups.map((_, i) => i).filter(i => i !== exclusive);
+  async function lane(queue) {
+    while (queue.length) {
+      const index = queue.shift();
       const group = groups[index], row = report.groups[index];
       try {
         const timeoutMs = budget();
@@ -106,7 +110,8 @@ export async function runBatch(runtime, notify = message => process.send?.(messa
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(3, groups.length) }, lane));
+  await lane([exclusive]);
+  await Promise.all(Array.from({ length: Math.min(3, pending.length) }, () => lane(pending)));
   if (report.groups.some(row => row.state !== 'PASS')) throw new Error('Direct handoff batch incomplete; evidence: ' + reportFile);
   console.log(`Direct handoff batch: PASS (${groups.length} groups, ${groups.reduce((n, g) => n + g.names.length, 0)} cases)`);
 }

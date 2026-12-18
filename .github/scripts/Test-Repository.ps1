@@ -1487,6 +1487,15 @@ function Test-FullRepositoryPreflight {
     }
 }
 
+function Get-FullValidationSnapshot {
+    Assert-RepositoryGitEnvironment
+    $value = & node (Join-Path $repositoryScriptRoot 'Inspect-RepositoryValidationScope.mjs') --snapshot @additionalCheckFiles
+    if ($LASTEXITCODE -ne 0 -or $value -isnot [string] -or $value -cnotmatch '^[a-f0-9]{64}$') {
+        throw '无法核对全面测试的输入，未通过验收。'
+    }
+    return $value
+}
+
 $validationSelection = @{ profile = 'Full'; reason = 'Explicit/default full validation' }
 $selectionArgs = @((Join-Path $PSScriptRoot 'Inspect-RepositoryValidationScope.mjs'))
 if ($AdditionalPaths.Count) { $selectionArgs += '--additional-files' }
@@ -1502,11 +1511,14 @@ if ($ContractReviewSha256 -and ($validationSelection.profile -ne 'Contracts' -or
     $validationSelection.candidate_sha256 -cne $ContractReviewSha256 -or !$validationSelection.review_paths.Count)) {
     throw '复核摘要与当前待验范围不符，请重新核对差额。'
 }
-if ($validationSelection.profile -notin @('Navigation','Contracts','Full')) { throw '无法识别检查范围，未开始验证。' }
+if ($validationSelection.profile -notin @('Navigation','Contracts','Full','NoTrackedChanges')) { throw '无法识别检查范围，未开始验证。' }
 if ($PlanOnly) {
     $validationSelection | Add-Member -NotePropertyName dedicated_full_test_required -NotePropertyValue ($validationSelection.profile -eq 'Full') -PassThru |
         ConvertTo-Json -Depth 5
     return
+}
+if ($validationSelection.profile -eq 'NoTrackedChanges') {
+    throw 'NO_TRACKED_CHANGES  没有已跟踪文件需要新提交。请另核未跟踪文件和未推送提交。本次未验收，也未判断远端是否一致。'
 }
 if ($validationSelection.profile -eq 'Full' -and !$PreflightOnly -and !$DedicatedFullTest) {
     throw 'FULL_TEST_PENDING  尚未开始全面测试。用 -Mode Auto -PlanOnly 查看范围。请先安排单独测试，确认当前没有重要或紧急任务并获准后再加 -DedicatedFullTest。'
@@ -1559,6 +1571,10 @@ if ($validationSelection.profile -in @('Navigation','Contracts')) {
     return
 }
 
+if (!$PreflightOnly) {
+    $fullSnapshot = Get-FullValidationSnapshot
+    Write-Host "Full input SHA256: $fullSnapshot"
+}
 Test-FullRepositoryPreflight
 if ($PreflightOnly) {
     Write-Host 'Repository prerequisites: PASS (preflight only; remaining validation not run)'
@@ -1629,8 +1645,10 @@ Invoke-TimedRepositoryCheck 'fault takeover' {
     & node (Join-Path $PSScriptRoot 'Test-FaultCommanderTakeover.mjs')
     if ($LASTEXITCODE -ne 0) { throw '无移交材料时的有限接任回归失败。' }
 }
-& node (Join-Path $PSScriptRoot 'Test-HandoffRecoveryRoutes.mjs')
-if ($LASTEXITCODE -ne 0) { throw '停旧材料、普通撤回与规则采用重建回归失败。' }
+Invoke-TimedRepositoryCheck 'handoff recovery routes' {
+    & node (Join-Path $PSScriptRoot 'Test-HandoffRecoveryRoutes.mjs')
+    if ($LASTEXITCODE -ne 0) { throw '停旧材料、普通撤回与规则采用重建回归失败。' }
+}
 & node (Join-Path $PSScriptRoot 'Test-ControlIdentity.mjs')
 if ($LASTEXITCODE -ne 0) { throw '交接控制面身份一致性检查失败。' }
 Invoke-TimedRepositoryCheck 'handoff preparation' {
@@ -1665,8 +1683,11 @@ Test-PipelineStepDeckEnhancementTool
 Test-LocalProfilePrivacyBoundary
 Test-ExplicitAttachmentBoundary
 Test-TroubleshootingKnowledgeBase
+if ($IncludeBrowserTests) { Test-SessionDeskBrowserRegressions }
+if ((Get-FullValidationSnapshot) -cne $fullSnapshot) {
+    throw '全面测试期间文件或提交内容改变，验证结果不能用于发布。'
+}
 if ($IncludeBrowserTests) {
-    Test-SessionDeskBrowserRegressions
     Write-Host 'Repository quality checks: PASS (including browser regressions)'
 } else {
     Write-Host 'Browser regression: NOT_RUN (use -IncludeBrowserTests with installed Playwright and Edge)'

@@ -8,11 +8,14 @@ import { runBatch } from './Test-DirectHandoffBatch.mjs';
 
 const runtime = await enterSyntheticSuite(import.meta.url);
 const allNames = groups.flatMap(g => g.names);
+const lockGroup = 'authorization-and-locks';
+const parallel = groups.filter(g => g.id !== lockGroup).map(g => g.id);
 async function exercise(scenario) {
   const artifacts = path.join(runtime.artifacts, scenario);
   fs.mkdirSync(artifacts);
   let remainingMs = 90000, active = 0, peak = 0;
-  const visited = [], budgets = [];
+  const visited = [], budgets = [], overlaps = [];
+  let lockActive = false;
   const fake = {
     artifacts, remaining: () => remainingMs,
     async runNode([, mode, id], { timeoutMs, onStdout }) {
@@ -27,9 +30,15 @@ async function exercise(scenario) {
       assert.equal(mode, '--group');
       assert.ok(!visited.includes(id));
       visited.push(id);
+      if (lockActive || (id === lockGroup && active)) overlaps.push(id);
+      if (id === lockGroup) lockActive = true;
       peak = Math.max(peak, ++active);
       await new Promise(resolve => setImmediate(resolve));
       active--;
+      if (id === lockGroup) {
+        lockActive = false;
+        if (scenario === 'lock-timeout') result.error = 'Owned command deadline exceeded';
+      }
       let names = groups.find(g => g.id === id).names;
       if (id === groups[0].id) {
         if (scenario === 'failed-exit') result.status = 1;
@@ -64,14 +73,16 @@ async function exercise(scenario) {
     assert.deepEqual(visited, []);
     assert.ok(report.groups.every(row => row.state === 'NOT_RUN'));
   } else {
-    assert.deepEqual(visited, groups.map(g => g.id));
-    assert.equal(peak, Math.min(3, groups.length));
-    assert.equal(report.groups[0].state, scenario === 'success' ? 'PASS' : 'FAIL');
-    assert.ok(report.groups.slice(1).every(row => row.state === 'PASS'));
+    assert.deepEqual(visited, [lockGroup, ...parallel]);
+    assert.deepEqual(overlaps, []);
+    assert.equal(peak, Math.min(3, parallel.length));
+    assert.deepEqual(report.groups.map(g => g.id), groups.map(g => g.id));
+    const failed = scenario === 'success' ? null : scenario === 'lock-timeout' ? lockGroup : groups[0].id;
+    for (const row of report.groups) assert.equal(row.state, row.id === failed ? 'FAIL' : 'PASS');
   }
 }
-for (const scenario of ['success', 'failed-exit', 'partial', 'timed-out', 'deadline', 'bad-listing']) await exercise(scenario);
-console.log('Direct handoff coordinator contract: PASS (6 synthetic scenarios)');
+for (const scenario of ['success', 'failed-exit', 'partial', 'timed-out', 'lock-timeout', 'deadline', 'bad-listing']) await exercise(scenario);
+console.log('Direct handoff coordinator contract: PASS (7 synthetic scenarios)');
 
 // Exercise the same Windows process-tree timeout as a group supervisor.
 if (process.platform === 'win32') {

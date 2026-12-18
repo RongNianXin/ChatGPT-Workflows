@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { enterSyntheticSuite } from './SyntheticTestRuntime.mjs';
+import { availableParallelism } from 'node:os';
+import { enterSyntheticSuite, runRecoveryRoutes, runTimedCase } from './SyntheticTestRuntime.mjs';
 
 const runtime = await enterSyntheticSuite(import.meta.url, { timeoutMs: 1800000 });
 const { fixture } = await import('./Test-Receiver-State-Adoption.mjs');
@@ -15,13 +16,10 @@ const { deriveReceiverAdoption, adoptReceiverState } = adoptionModule;
 const { byteDigest, controlPaths } = await import('./HandoffControl.mjs');
 const { readGitWorkspaceBaseline } = await import('./Prepare-Handoff.mjs');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const outcomes = [];
-const selectedCase = process.argv.find(value => value.startsWith('--case='))?.slice(7);
-
+const cases = new Map();
 function check(name, run) {
-  if (selectedCase && !name.includes(selectedCase)) return;
-  try { run(); outcomes.push({ name, status: 'PASS' }); console.log(`PASS ${name}`); }
-  catch (error) { outcomes.push({ name, status: 'FAIL', error: error.message }); console.error(`FAIL ${name}: ${error.message}`); }
+  assert.ok(!cases.has(name), 'Duplicate route: ' + name);
+  cases.set(name, run);
 }
 function sample(flags) {
   const value = fixture(flags);
@@ -423,5 +421,35 @@ check('known legacy adoption without attempt registry is registered before contr
   assert.equal(takeoverHandoff({ ...options, adoption: rebuilt.adoption }).receiver_adoption.status, 'COMPLETED');
 });
 
-console.log(JSON.stringify({ suite: 'handoff-recovery-routes', outcomes }, null, 2));
-if (outcomes.some(item => item.status !== 'PASS')) process.exitCode = 1;
+const args = process.argv.slice(2), names = [...cases.keys()];
+assert.equal(names.length, 17, 'Update the route inventory when changing cases');
+if (args.length === 1 && args[0] === '--list') {
+  console.log(JSON.stringify(names));
+} else if (args.length === 2 && args[0] === '--only-check') {
+  const name = args[1];
+  assert.ok(cases.has(name), 'Unknown exact route');
+  runTimedCase(name, cases.get(name));
+  console.log('ROUTE_OK ' + name);
+} else {
+  let outcomes;
+  // Windows owns the worker tree. Elsewhere keep the original in-process
+  // route execution so an outer timeout cannot orphan detached process groups.
+  if (!args.length && process.platform === 'win32') {
+    outcomes = await runRecoveryRoutes(names, availableParallelism(), name => runtime.runExactCase(import.meta.url, name),
+      (completed, name) => {
+        console.log('PASS ' + name);
+        process.send?.({type:'test-progress', label:'交接恢复', completed, total:names.length});
+      });
+  } else {
+    if (args.length) assert.ok(args.length === 1 && args[0].startsWith('--case=') &&
+      args[0].slice(7).trim(), 'Expected --case=<fragment>');
+    const selected = args.length ? names.filter(name => name.includes(args[0].slice(7))) : names;
+    assert.ok(selected.length, 'No matching route');
+    outcomes = selected.map(name => {
+      try { runTimedCase(name, cases.get(name)); console.log('PASS ' + name); return {name, status:'PASS'}; }
+      catch (error) { return {name, status:'FAIL', error:error.message}; }
+    });
+  }
+  console.log(JSON.stringify({ suite: 'handoff-recovery-routes', outcomes }, null, 2));
+  if (outcomes.some(item => item.status !== 'PASS')) process.exitCode = 1;
+}
