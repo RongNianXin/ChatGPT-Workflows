@@ -1188,6 +1188,33 @@ const deltaReviewSections = documents => ({
   review: documents.review.split('### 1.2 最小充分审查与成本门禁')[1]?.split(/^#{1,3} /m)[0] || '',
   prompt: documents.review.split('### 审查者')[1]?.split(/^#{1,3} /m)[0] || '',
 });
+// Prove routing and guard presence separately from the outcome of a real review.
+{
+  const core = read('02-总指挥核心规则.md');
+  const protocol = read('docs/EXECUTION_AND_INDEPENDENT_REVIEW.md');
+  const anchor = '<a id="verify-as-user"></a>';
+  const sections = {
+    roles: ruleSection(core, '### 标题级按需加载映射'),
+    use: ruleSection(core, '## 10. 强制自检闭环').split(anchor)[1]?.split('**向操作者')[0] || '',
+    review: ruleSection(protocol, '### 1.2 最小充分审查与成本门禁'),
+    prompt: ruleSection(protocol, '### 审查者').split('```text\n')[1]?.split('```')[0] || ''
+  };
+  const required = {
+    roles: ['总指挥、普通任务和专项任务在设计、制作、修改成果或给出决策选项时，包括已有任务续作', '从构思到交付', '](#verify-as-user)'],
+    use: ['任何主持任务的 AI', '按业内做法拟案', '按实际受众选内容和形式', '按风险补入质检', '发挥 AI', '视角推演不替代独立审查',
+      '只凭使用者当时能看到和已知的信息', '别等操作者追问', '沿实际交付入口', '不能在日期选项中暗改交付范围', '模拟追问不算缺陷、新要求、授权或本人验收',
+      '先据适用原件', '最终版本的对象、数据、示例和实际结果', '不能用被检逻辑自产的期望值',
+      '反例和应保持正确的对照', '不迎合错误质疑', '缺证据只限制相关结论', '模拟不能替代实测'],
+    review: ['../02-总指挥核心规则.md#verify-as-user)', '再独立核实关键预期', '不为模拟另派实例', '保留必要独立验收缺口'],
+    prompt: ['按1.2先从使用者角度追问', '再用独立依据核对结果']
+  };
+  assert.equal(core.split(anchor).length, 2);
+  for (const [section, terms] of Object.entries(required)) {
+    for (const term of terms) assert.ok(sections[section].includes(term), 'Missing delivery check in ' + section + ': ' + term);
+  }
+  console.log('Delivery checks: PASS (role routing, evidence, independent review and copy block)');
+}
+
 const deltaReviewRequirements = [
   ['overlap still checks separable deltas', 'integration', '不能仅因整体重复就跳过差异评估'],
   ['benefits need evidence and existing guards', 'integration', '只有有据增益且能保留现有权限、安全和恢复约束时'],

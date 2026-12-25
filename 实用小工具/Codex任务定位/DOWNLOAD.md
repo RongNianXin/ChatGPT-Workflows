@@ -10,21 +10,14 @@
 
 ## 下载
 
-这一版本的独立包尚未发布，当前没有可用的ZIP下载入口。
-可以先阅读使用说明；说明中如有旧版下载，它属于另一条历史发布。
+当前修订版尚未发布独立 ZIP。旧包的目录结构和功能可能不同。
 
-取得ZIP后完整解压到稳定目录，先看包根的START-HERE.md。
-无需克隆整个仓库或安装其他工具。保留包内目录结构；GitHub的Source code附件是整个仓库源码。
+如需使用源码，在[仓库首页](https://github.com/RongNianXin/ChatGPT-Workflows)选择 **Code → Download ZIP**，完整解压整个仓库，保留目录结构。按[使用说明](README.md)核对环境并从源码启动。
 
 ## 运行环境
 
 - Node.js、Python 3及已获准访问的本地Codex元数据库。
 - 查询只返回检查点候选，不能代替平台核验。
-
-## 启动
-
-1. 在本包根目录按README执行 node .github/scripts/Find-CodexThread.mjs，并填写已授权项目根与名称。
-2. 0.1.0是初始独立分发版本，不代表修改了定位功能。
 
 ## 更新与求助
 

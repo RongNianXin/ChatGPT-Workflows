@@ -10,21 +10,14 @@ Windows本地工作台，按需只读查看已有Codex会话状态。
 
 ## 下载
 
-这一版本的独立包尚未发布，当前没有可用的ZIP下载入口。
-可以先阅读使用说明；说明中如有旧版下载，它属于另一条历史发布。
+当前修订版尚未发布独立 ZIP。旧包的目录结构和功能可能不同。
 
-取得ZIP后完整解压到稳定目录，先看包根的START-HERE.md。
-无需克隆整个仓库或安装其他工具。保留包内目录结构；GitHub的Source code附件是整个仓库源码。
+如需使用源码，在[仓库首页](https://github.com/RongNianXin/ChatGPT-Workflows)选择 **Code → Download ZIP**，完整解压整个仓库，保留目录结构。按[使用说明](README.md)核对环境并从源码启动。
 
 ## 运行环境
 
 - Windows、已有PowerShell及Codex本地会话文件；其他系统未验收。
 - 启动后运行仅本机服务并打开浏览器；数据保存在本包windows-local/.local下。
-
-## 启动
-
-1. 双击 实用小工具/Codex会话交接评估/Start-SessionDesk.cmd；首次使用先读同目录README。
-2. 本包是当前源码的独立分发修订r2，不等于历史同名预览ZIP；关闭按工作台说明操作。
 
 ## 更新与求助
 

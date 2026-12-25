@@ -1,4 +1,4 @@
-<!-- README-SOURCE-SHA256: 6c335c5e7fe02ff4635451582e4aafa2214f38743d245b64f07a0fd29142d023 -->
+<!-- README-SOURCE-SHA256: 934304ad9cf65dcb7a06a713e873fb048a183fea6581f8a851ff68aba9e347aa -->
 # Find a Codex task by name
 
 [Download this tool and check release status](https://github.com/RongNianXin/ChatGPT-Workflows/blob/main/%E5%AE%9E%E7%94%A8%E5%B0%8F%E5%B7%A5%E5%85%B7/Codex%E4%BB%BB%E5%8A%A1%E5%AE%9A%E4%BD%8D/DOWNLOAD.en.md)
@@ -11,7 +11,7 @@ When the host's recent task list omits a known project conversation, this fallba
 
 Entry: [Find-CodexThread.mjs](../../.github/scripts/Find-CodexThread.mjs). Requires Node and an existing Python 3 standard library. Missing runtimes block only this fallback; do not install dependencies automatically or infer that the task does not exist.
 
-Get the standalone ZIP from this tool's download page above and extract it completely; no repository clone is required. Retain the relative `.github/` and `实用小工具/` layout. Version 0.1.0 is the initial distribution version. Use requires existing local Codex metadata and a host capability that can confirm candidate conversations.
+**Run from source.** On the repository home page, choose **Code → Download ZIP** and extract the entire repository. Keep both `.github/` and `实用小工具/`. Run the command below from the extracted root. If using a published standalone ZIP, follow its bundled instructions. Both routes require local Codex metadata and a host that can verify the candidates.
 
 From either the repository root or the extracted package root, with parameters filled by the agent:
 

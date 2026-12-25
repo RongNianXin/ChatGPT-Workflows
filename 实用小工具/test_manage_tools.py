@@ -134,10 +134,24 @@ class DistributionTests(unittest.TestCase):
         pages = m.generated(self.root, [published])
         self.assertIn(b"/releases/download/tool-example-v1.0.0-r1/example-1.0.0-r1.zip", pages[page])
         self.assertIn(b"SHA256SUMS.txt", pages[page])
+        for filename, guide, start in (("DOWNLOAD.md", "README.md", "START-HERE.md"),
+                                       ("DOWNLOAD.en.md", "README.en.md", "START-HERE.en.md")):
+            path = self.directory / filename
+            self.assertIn("Code → Download ZIP", unpublished[path].decode())
+            self.assertIn(f"]({guide})", unpublished[path].decode())
+            self.assertNotIn(start, unpublished[path].decode())
+            self.assertIn(start, pages[path].decode())
+            self.assertNotIn("Code → Download ZIP", pages[path].decode())
+            self.assertIn(b"/releases/download/", pages[path])
         self.assertNotEqual(unpublished[page], pages[page])
         for p, data in pages.items():
             p.write_bytes(data)
         self.assertEqual(m.package_members(self.root, published), (before_members, fingerprint))
+        self.spec["packageRevision"] = 2
+        next_version = m.generated(self.root, [self.loaded()])
+        for path in (page, self.directory / "DOWNLOAD.en.md"):
+            self.assertNotIn(b"/releases/download/", next_version[path])
+            self.assertIn("Code → Download ZIP", next_version[path].decode())
 
     def test_tool_page_link_required_in_both_readmes(self):
         spec = self.loaded()

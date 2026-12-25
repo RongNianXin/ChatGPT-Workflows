@@ -4,19 +4,21 @@
 
 [English](README.en.md)
 
-保存常用任务 ID，一键查看本机 Codex 会话的回合、文件大小、上下文压缩及交接参考信息。**当前推荐下载版本：Windows 工作台 0.2.0-dev.10。** 无需输入命令；源会话只读，数据不上传。
+保存常用任务 ID，一键查看本机 Codex 会话的回合、文件大小、上下文压缩及交接参考信息。**Windows 开发预览版。** 无需输入命令；源会话只读，数据不上传。
 
-工具目前不能从宿主 Codex 自动取得“当前窗口”的任务 ID，也不会用最近修改的文件、窗口标题或最后一条索引记录猜测它。请先取得精确 UUID 再查询；若使用自定义配置目录，CLI 和工作台都会优先读取 `CODEX_HOME`，CLI 也支持显式 `-CodexHome`。
+工具目前不能从宿主 Codex 自动取得“当前窗口”的任务 ID，也不会用最近修改的文件、窗口标题或最后一条索引记录猜测它。请在要查询的 Codex 对话中发送“请只返回你能核实的当前会话任务 ID（UUID），无法核实时说明原因，不要猜测。”取得 ID 后再粘贴到工作台。若使用自定义配置目录，CLI 和工作台都会优先读取 `CODEX_HOME`，CLI 也支持显式 `-CodexHome`。
 
 当前仓库源码包含列表空值与中文编码修复；已发布 dev.10 ZIP 尚未更新。页面修复刷新网页即可采用；后台脚本与分析器修改需仅重开本工具，无需退出或重启 Codex。
 
 ## 下载与启动
 
-上方本工具下载页用于当前统一独立包。取得该包后，完整解压并双击 `实用小工具/Codex会话交接评估/Start-SessionDesk.cmd`；也可按包根的START-HERE.md操作。下面保留的dev.10历史ZIP采用根目录启动器，与统一包的布局及源码修订不同。
+不同构建都可能显示 dev.10，请按取得方式选择。
 
-1. [下载历史 Windows 独立工具 ZIP](https://github.com/RongNianXin/ChatGPT-Workflows/releases/download/windows-sessiondesk-v0.2.0-dev.10/Windows-SessionDesk-0.2.0-dev.10.zip)，完整解压，双击根目录 `Start-SessionDesk.cmd`。无需克隆整个仓库；不要单独打开 HTML。
-2. 已克隆仓库的用户，双击 [Start-SessionDesk.cmd](Start-SessionDesk.cmd)。仓库源码可能先于下载包，实际版本以页面顶部显示为准。
-3. 保存任务 ID，单项“查询/刷新”只更新该任务；“一键刷新”更新完整列表。名称与本地项目自动读取。右侧基本报告与详细报告分区显示，可切换简体中文或 English。
+- **仓库源码 · 关页自动退出。** 在仓库首页选择 **Code → Download ZIP**，完整解压后，在 `实用小工具/Codex会话交接评估/` 双击 [Start-SessionDesk.cmd](Start-SessionDesk.cmd)。关闭最后一页并结束在途查询后，服务自动退出。
+- **[历史 Windows 独立 ZIP](https://github.com/RongNianXin/ChatGPT-Workflows/releases/download/windows-sessiondesk-v0.2.0-dev.10/Windows-SessionDesk-0.2.0-dev.10.zip) · 手动退出。** 完整解压，双击包根目录的 `Start-SessionDesk.cmd`。关闭网页前先点退出工具。
+- **带修订号的统一独立包。** 先看上方下载页的发布状态。已有独立包时，以包内 `START-HERE.md` 为准。
+
+请使用启动器，不要单独打开 HTML。保存任务 ID，单项“查询/刷新”只更新该任务；“一键刷新”更新完整列表。名称与本地项目自动读取。右侧基本报告与详细报告分区显示，可切换简体中文或 English。
 
 使用 Windows 自带 PowerShell 5.1 和浏览器；当前验证 Windows Edge，macOS 与其他浏览器未验证。本版本仍为开发预览，不宣称已经完成所有设备兼容性或超大日志验证。
 
@@ -26,7 +28,7 @@
 
 `0.2.0-dev.10` 已在 GitHub 提供下载，但仍标记为开发预览，不是正式稳定版。仓库源码、已发布 ZIP 和本机临时打包文件可能处于不同时间点；文件名相同也不能证明内容相同。遇到“本地能用但远端是否同步”这类问题，应分别记录：本地运行包版本、远端 Release 标签、下载 ZIP 的 SHA-256，以及是否为预发布。
 
-下载后可在 PowerShell 中运行下面的命令核对实际文件：
+下面的命令只适用于历史 Windows ZIP。请在下载目录打开 PowerShell。带修订号的独立包应使用自己的文件名和对应发布页的校验值。整个仓库的源码 ZIP 不适用这个示例。
 
 ```powershell
 Get-FileHash .\Windows-SessionDesk-0.2.0-dev.10.zip -Algorithm SHA256

@@ -4,7 +4,7 @@
 
 ## For users
 
-Choose one entry in the [utility catalog](README.en.md), download its ZIP, extract the entire archive and follow `START-HERE.en.md` at the package root. No repository clone or other utility is required. A missing download link means that this package series has not been published. GitHub's automatically generated repository source ZIP is not a single-tool package.
+Check the [utility catalog](README.en.md). **Tool download page** lists the version, requirements and startup steps. Only **Download ZIP** links to a published standalone package for the listed revision. Extract it completely, open the folder named after the tool ID and follow `START-HERE.en.md`. For an unpublished revision follow the source instructions on its page. GitHub’s **Code → Download ZIP** downloads the whole repository.
 
 Packages retain a small original relative layout, such as `实用小工具/Markdown阅读器/index.html`. Other utilities and the commander workflow are not included. Keep the extracted directory intact instead of moving individual launch scripts.
 

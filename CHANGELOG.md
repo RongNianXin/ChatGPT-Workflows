@@ -1,5 +1,41 @@
 # 变更记录
 
+## 2026-12-26 首页导航与示例
+
+中英文首页恢复宽封面和两列表格，保留三个使用入口。交接示例补充首次添加任务和识别旧结果的步骤。已在本地核对链接、双语对应及三种屏宽下的导航。预览使用本地渲染，线上显示及真人阅读效果待验证。本次不发布工具安装包。
+
+Both home pages restore the wide cover and a two-column table with three starting points. The handoff example explains how to add a task and recognize older results. Local checks covered links, language parity and navigation at three widths. Live rendering and comprehension by first-time readers remain unverified. This update does not publish tool packages.
+
+## 2026-12-25.4 从实际使用场景出发
+
+[公共工作流](总指挥工作流/第二代总指挥的工作模式/02-总指挥核心规则.md#verify-as-user)要求主持任务的 AI 在构思时结合专业实践和使用者处境，再按实际入口验收。首页及[使用示例](SHOWCASE.md#session-desk-case)改用网店搜索任务说明何时交接，结合真实界面解释分数。故障复现移入维护者详情。
+
+The [shared workflow](总指挥工作流/第二代总指挥的工作模式/02-总指挥核心规则.md#verify-as-user) now considers both professional practice and the intended user at the planning stage. The [walkthrough](SHOWCASE.md#session-desk-example) pairs a fictional store search task with a real Session Desk report. Troubleshooting details are available separately.
+
+## 2026-12-25 案例、反馈与工具选版
+
+新增清单故障排查记录、[贡献指南](CONTRIBUTING.md)和双语故障模板。工具分发说明区分版本页、独立 ZIP 与源码。两款 r2 仅作本地候选，已核对包内容并在隔离目录运行。任务定位通过合成数据库测试，会话评估在 Windows 和 Edge 用虚构清单核对自动刷新期间的点击、次序、保存失败保留历史、重载与关页退出。未验证真实用户数据、其他平台或线上模板，未发布新包。
+
+Added Session Desk troubleshooting notes, [contribution guidance](CONTRIBUTING.md#report-a-problem) and a bilingual bug template. Distribution instructions distinguish version pages, standalone archives and source. Both r2 candidates were checked and run locally after extraction. Task Locator used a synthetic database. Session Desk tests on Windows and Edge covered a click across refresh, ordering, failed saves, reload and exit after the last tab closed. No real user data, other platforms or live issue forms were tested. No packages were published.
+
+## 2026-12-25 首页与独立工具使用入口
+
+中英文首页分开只读试用、项目接入和独立工具，场景链接直达操作步骤。未发布的独立包改为引导从源码启动。会话评估按取得方式说明退出差异，任务定位说明源码目录要求。未发布新包。
+
+The bilingual home pages separate a read-only trial, project setup and standalone tools. Scenario links lead to the relevant instructions. Unpublished packages point to source instructions. Session Desk explains exit behavior by build, and Task Locator documents the source layout. No new packages were released.
+
+## 2026-12-25 本仓库维护规则 · 独立判断建议
+
+本仓库的维护者评估建议时，先区分明确要求和举例，再核对目标、原始材料与使用者需要。纠正局部问题后检查整体结构，不从示例推定范围和层级。公共工作流及授权范围不变。
+
+Maintainers now distinguish requirements from examples and check suggestions against the goal, source material and user needs. They revisit the overall structure after a correction. This change is limited to this repository and leaves the shared workflow and permissions unchanged.
+
+## 2026-12-25.3 交付前从使用者角度核验成品
+
+交付前按实际用法检查关键内容与结果，给出选项前查是否暗改范围。审查者把使用者可能提出的问题转为可验证的检查，用原件或独立推导识别共同错误，保留正确对照。不增加固定审查轮次。
+
+Before delivery, test the intended use and check key results against original evidence or an independent derivation. Check choices for hidden changes to scope. Reviewers turn likely user questions into checks for shared errors and retain valid controls within the existing review.
+
 ## 2026-12-25.2 场景5A议定修改分工后继续执行
 
 操作者要求讨论并确定具体修改分工时，有权方达成一致后直接实施并验证。只征求意见、仅安排审查或要求先批准时仍按原要求停止。
@@ -2858,6 +2894,11 @@ English: Snapshot links now derive from verified sources and the bound inventory
 2. 为展示入口增加轻量的中英内容同步检查；页面已有翻译按钮时继续以中文为源，避免维护重复静态译文。
 3. 补齐 Windows 以外环境的运行验证和关键界面人工验收，明确哪些能力仍是平台特定实现。
 4. 将当前工作区的混合修改按功能拆分、逐项验证后再形成独立提交，避免把未验证实验混入发布。
+5. **演示形式。** 如果读者看过静态示例后仍反复卡在同一操作，先试该步骤的短演示。仅在有明确加载问题时再做轻量封面。文案足以解决时不追加媒体。
+6. **独立站与社区配置。** 仅在目录与搜索仍无法解决跨页查找，或重复反馈表明需要分类时，再比较独立站、改导航和细分模板的维护成本。优先保留单一内容源。
+7. **独立包。** 结合下载需求、旧包差异及兼容性证据评估候选版本。正式发布另核源码提交、包摘要、运行验收与授权。不能从本地构建推断已经发布。
+
+These are observation criteria only, with no deadline, commitment or approval. Consider a short demonstration for repeated confusion at one step and a lighter cover for measured loading issues. Revisit a separate site or more templates only for persistent navigation or triage problems. Assess package demand, compatibility and version differences before a separately authorized release.
 
 ### 维护规则 / Maintenance rule
 

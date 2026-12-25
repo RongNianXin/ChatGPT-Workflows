@@ -274,19 +274,23 @@ def render_download(spec, english=False):
                   ("Development preview." if receipt["prerelease"] else "Published package.")
                   if english else ("开发预览版。" if receipt["prerelease"] else "已发布包。"),
                   f"ZIP SHA-256: `{receipt['sha256']}`"]
+        lines += ["", ("Once a download is available, extract the entire ZIP to a permanent folder and read START-HERE.en.md."
+                       if english else "取得ZIP后完整解压到稳定目录，先看包根的START-HERE.md。"),
+                  ("No repository clone or other tool is required. Keep the package layout intact; GitHub's Source code archive is the whole repository."
+                   if english else "无需克隆整个仓库或安装其他工具。保留包内目录结构；GitHub的Source code附件是整个仓库源码。")]
     else:
-        lines += ["", ("This version of the standalone package has not been published; no ZIP download is available here yet."
-                       if english else "这一版本的独立包尚未发布，当前没有可用的ZIP下载入口。"),
-                  ("You can read the usage guide now. Any older download listed there is a separate release."
-                   if english else "可以先阅读使用说明；说明中如有旧版下载，它属于另一条历史发布。")]
-    lines += ["", ("Once a download is available, extract the entire ZIP to a permanent folder and read START-HERE.en.md."
-                   if english else "取得ZIP后完整解压到稳定目录，先看包根的START-HERE.md。"),
-              ("No repository clone or other tool is required. Keep the package layout intact; GitHub's Source code archive is the whole repository."
-               if english else "无需克隆整个仓库或安装其他工具。保留包内目录结构；GitHub的Source code附件是整个仓库源码。"),
-              "", "## Requirements" if english else "## 运行环境", ""]
+        lines += ["", ("This standalone revision has not been published. Older packages can differ in layout and behavior."
+                       if english else "当前修订版尚未发布独立 ZIP。旧包的目录结构和功能可能不同。"),
+                  "", (f"To use the source, open the [repository]({REPOSITORY}), choose **Code → Download ZIP** "
+                       f"and extract the entire repository. Keep the directory structure intact. "
+                       f"Follow the [source instructions]({readme}) for requirements and startup."
+                       if english else f"如需使用源码，在[仓库首页]({REPOSITORY})选择 **Code → Download ZIP**，"
+                       f"完整解压整个仓库，保留目录结构。按[使用说明]({readme})核对环境并从源码启动。")]
+    lines += ["", "## Requirements" if english else "## 运行环境", ""]
     lines.extend("- " + text for text in spec["requirementsEn" if english else "requirements"])
-    lines += ["", "## Start" if english else "## 启动", ""]
-    lines.extend(f"{i}. {text}" for i, text in enumerate(spec["instructionsEn" if english else "instructions"], 1))
+    if receipt:
+        lines += ["", "## Start" if english else "## 启动", ""]
+        lines.extend(f"{i}. {text}" for i, text in enumerate(spec["instructionsEn" if english else "instructions"], 1))
     lines += ["", "## Updates and help" if english else "## 更新与求助",
               "", ("Return to this tool's download page to check its version and release notes. Updates are manual."
                    if english else "回到本工具的下载页核对版本和发布说明，更新需手动取得新版文件。"),

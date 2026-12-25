@@ -4,19 +4,21 @@
 
 [简体中文](README.md)
 
-Save frequently used task IDs and query local Codex turns, file size, compaction and handoff guidance with one click. **Recommended download: Windows desk 0.2.0-dev.10.** No commands are required for everyday use. Source sessions are read-only; data is not uploaded.
+Save frequently used task IDs and query local Codex turns, file size, compaction and handoff guidance with one click. **Windows development preview.** No commands are required for everyday use. Source sessions are read-only; data is not uploaded.
 
-The tool cannot obtain the host Codex window's current task ID automatically. It never guesses from the most recently modified file, window title, or last index entry. Provide the exact UUID first; `CODEX_HOME` is preferred for both the CLI and the Windows desk, and the CLI also accepts explicit `-CodexHome`.
+The tool cannot obtain the host Codex window's current task ID automatically. It never guesses from the most recently modified file, window title, or last index entry. In the Codex chat you want to check, ask “Return only the verified task ID (UUID) of this chat. If you cannot verify it, explain why without guessing.” Paste the result into the desk only if verified. `CODEX_HOME` is preferred for both the CLI and the Windows desk, and the CLI also accepts explicit `-CodexHome`.
 
 The repository source includes score-bar recovery, history compatibility and Chinese text encoding fixes; the published dev.10 ZIP is unchanged. Reload the page for the renderer fix; restart only this tool to adopt backend/analyzer edits. Codex need not be restarted.
 
 ## Download and start
 
-The tool-specific download page above covers the current unified standalone package. Extract that package completely and run `实用小工具/Codex会话交接评估/Start-SessionDesk.cmd`, or follow START-HERE.en.md at the package root. The historical dev.10 ZIP below uses a root launcher and has a different layout and source revision.
+Choose by source. Several builds display dev.10.
 
-1. [Download the historical standalone Windows ZIP](https://github.com/RongNianXin/ChatGPT-Workflows/releases/download/windows-sessiondesk-v0.2.0-dev.10/Windows-SessionDesk-0.2.0-dev.10.zip), extract it completely, and double-click the root `Start-SessionDesk.cmd`. You do not need to clone the repository. Do not open the HTML by itself.
-2. If you cloned the repository, double-click [Start-SessionDesk.cmd](Start-SessionDesk.cmd). Repository source may be newer than the download; use the version displayed at the top of the page.
-3. Save a task ID. Query / Refresh updates that task, while Refresh all updates the complete list. The conversation name and local project are detected automatically. Basic and detailed reports have separate areas, with Simplified Chinese and English available.
+- **Current source · automatic exit.** On the repository home page, choose **Code → Download ZIP**. Extract the entire repository and double-click [Start-SessionDesk.cmd](Start-SessionDesk.cmd) in `实用小工具/Codex会话交接评估/`. The service exits after the last page closes and pending queries finish.
+- **[Legacy Windows ZIP](https://github.com/RongNianXin/ChatGPT-Workflows/releases/download/windows-sessiondesk-v0.2.0-dev.10/Windows-SessionDesk-0.2.0-dev.10.zip) · manual exit.** Extract the archive and double-click `Start-SessionDesk.cmd` at its root. Use the exit button before closing the page.
+- **Versioned standalone packages.** Check the download page above for availability. Follow the bundled `START-HERE.en.md` for that revision.
+
+Open the launcher, never the HTML file on its own. Save a task ID. Query / Refresh updates that task, while Refresh all updates the complete list. The conversation name and local project are detected automatically. Basic and detailed reports have separate areas, with Simplified Chinese and English available.
 
 Uses built-in Windows PowerShell 5.1 and a browser. Windows Edge is tested; macOS and other browsers are not. This remains a development preview, without a claim of comprehensive device or very-large-log compatibility.
 
@@ -26,7 +28,7 @@ Uses built-in Windows PowerShell 5.1 and a browser. Windows Edge is tested; macO
 
 `0.2.0-dev.10` is available from GitHub, but it is still marked as a development preview rather than a stable release. Repository source, the published ZIP, and a locally created package may come from different points in time; the same filename does not prove identical contents. When checking whether local and remote versions match, record the local runtime package version, the remote release tag, the downloaded ZIP SHA-256, and whether the release is a prerelease.
 
-After downloading, run this PowerShell command against the actual file:
+This command applies only to the historical Windows ZIP. Open PowerShell in your download folder. For revisioned standalone packages, use the actual filename and checksum on the matching release page. This example does not apply to a repository source archive.
 
 ```powershell
 Get-FileHash .\Windows-SessionDesk-0.2.0-dev.10.zip -Algorithm SHA256
@@ -87,4 +89,4 @@ Results are engineering guidance, not official thresholds or live status. Segmen
 
 Detailed reports and history can contain complete user input and local paths. They remain in `.local` and must not be published without review. ZIP files exclude private state. The service listens only on loopback and validates a random connection token. Exit does not stop other programs or Codex tasks. Preserve the analyzer’s integrity warnings; missing Token counts must not be treated as zero.
 
-<!-- README-SOURCE-SHA256: 1dbfa8aad654d7d4fa213481030d27e8185a9115cb63c289f130e485482417d6 -->
+<!-- README-SOURCE-SHA256: 29c0606ecee5c192b0f79808e094dd8415c54c29fe18abb77ada002e7c81a3e6 -->

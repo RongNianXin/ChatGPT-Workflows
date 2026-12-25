@@ -10,21 +10,14 @@ Distribution version: 0.1.0 / r2
 
 ## Download
 
-This version of the standalone package has not been published; no ZIP download is available here yet.
-You can read the usage guide now. Any older download listed there is a separate release.
+This standalone revision has not been published. Older packages can differ in layout and behavior.
 
-Once a download is available, extract the entire ZIP to a permanent folder and read START-HERE.en.md.
-No repository clone or other tool is required. Keep the package layout intact; GitHub's Source code archive is the whole repository.
+To use the source, open the [repository](https://github.com/RongNianXin/ChatGPT-Workflows), choose **Code → Download ZIP** and extract the entire repository. Keep the directory structure intact. Follow the [source instructions](README.en.md) for requirements and startup.
 
 ## Requirements
 
 - Node.js, Python 3 and an authorized local Codex metadata database.
 - Lookup returns checkpoint candidates only; host verification is still required.
-
-## Start
-
-1. From this package root, follow the README to run node .github/scripts/Find-CodexThread.mjs with the authorized project root and name.
-2. 0.1.0 is the initial distribution version, not a change to lookup behavior.
 
 ## Updates and help
 
@@ -38,4 +31,4 @@ For failures, report the tool and package version, OS, runtime/browser and redac
 
 Run from a source checkout to create a local package; this does not publish it. Ordinary users do not need this command.
 
-<!-- README-SOURCE-SHA256: 586a1fee6b224b0aa981d9817c9bf03ab45be1c0166ba209c44b744d9d6bf885 -->
+<!-- README-SOURCE-SHA256: 4a445855a186fd2cfdeede169e9c4046e45851d112fa5ced89d0004ccc8893ae -->
