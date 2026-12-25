@@ -10,7 +10,7 @@ import { buildControlPlan, renderCurrent, assertRenderedCurrentIdentity, recheck
 import { verifyRuleManifest, verifyWorkspaceBaseline, readGitWorkspaceBaseline, readLiveRemoteBaseline, verifyHandoffInventory, observeHandoffInventory } from './Prepare-Handoff.mjs';
 import { captureTransactionWorkspace, verifyTransactionWorkspace } from './HandoffTransactionWorkspace.mjs';
 import { adoptReceiverState, deriveReceiverAdoption, readCommittedReceiverAdoption, preflightReceiverAdoption, receiverAdoptionFailure } from './Receiver-State-Adoption.mjs';
-import { isControlOnly, isFaultTakeover, isStoppedMaterialTakeover, authorityRenderVersion, authorityRestrictions, authorityRequiredFiles, controlOnlyContinuityErrors, HISTORICAL_WORKSPACE_RESTRICTION, FAULT_PROJECTION_SOURCES } from './HandoffSeal.mjs';
+import { isControlOnly, isFaultTakeover, isStoppedMaterialTakeover, authorityRenderVersion, authorityRestrictions, authorityRequiredFiles, controlOnlyContinuityErrors, HISTORICAL_WORKSPACE_RESTRICTION, HISTORICAL_SOURCE_RESTRICTION, FAULT_PROJECTION_SOURCES } from './HandoffSeal.mjs';
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const equal = (a, b) => canonicalJson(a) === canonicalJson(b);
@@ -47,9 +47,20 @@ function attachReceiverAdoption(result, options) {
     };
   }
 }
-function normalizedObservation(value, confirmation, preparedAt = new Date().toISOString()) {
+function historicalLimits(previous) {
+  return [HISTORICAL_WORKSPACE_RESTRICTION, HISTORICAL_SOURCE_RESTRICTION]
+    .filter(limit => previous?.restrictions?.includes(limit));
+}
+function normalizedObservation(value, confirmation, preparedAt = new Date().toISOString(), previous) {
   const observation = structuredClone(value);
   assert(observation && observation.schema_version === 4, 'INPUT_REQUIRED: independent current v4 observation required');
+  // Remote availability is live. History comes from the immutable predecessor,
+  // even when a receiver constructs a fresh list from the remote probe alone.
+  if (isControlOnly(confirmation) && Array.isArray(observation.restrictions)) {
+    for (const limit of historicalLimits(previous)) {
+      if (!observation.restrictions.includes(limit)) observation.restrictions.push(limit);
+    }
+  }
   observation.seal_sequence = 1; observation.previous_seal_digest = null;
   observation.seal_digest = sealDigest(observation);
   const errors = validateAuthorityObservation(observation, confirmation, preparedAt);
@@ -170,7 +181,7 @@ export function planAuthorityRecovery(options) {
   assert(!options.transactionWorkflowRoot, 'frozen transaction rules are only supported for an existing immutable authority event');
   assert(options.adoption === undefined, 'receiver readiness: explicit adoption is only supported for a frozen or completed event; new authority recovery requires automatic binding');
   const preparedAt = options.preparedAt === undefined ? new Date().toISOString() : options.preparedAt;
-  const history = historyFor(options), previous = history.records.at(-1), observation = normalizedObservation(options.observation, options.confirmation, preparedAt);
+  const history = historyFor(options), previous = history.records.at(-1), observation = normalizedObservation(options.observation, options.confirmation, preparedAt, previous);
   confirmationFor(options, observation, previous); assertStorage(observation, options);
   const eventErrors = validateAuthorityEventAvailability(history, options.eventId);
   assert(!eventErrors.length, eventErrors.join('; '));
@@ -232,6 +243,8 @@ export function planAuthorityRecovery(options) {
   if (remote) assert(observation.remote.status === 'PASS' && remote.head === observation.remote.head, 'remote observation changed; collect a fresh baseline');
   const plan = buildControlPlan(observation, options, authorityRenderVersion(options.confirmation)), workspace_projection = captureTransactionWorkspace(observation, plan, options);
   const preview = structuredClone(observation);
+  preview.restrictions = authorityRestrictions({ observation, confirmation: options.confirmation });
+  assert(historicalLimits(previous).every(limit => preview.restrictions.includes(limit)), 'authority completion would lose a historical restriction');
   Object.assign(preview, { generation: observation.generation + 1, writer_id: options.recipient.writerId, event_id: options.eventId });
   for (const item of plan) for (const name of item.names) preview.sources[name].digest = item.after_sha256;
   preflightReceiverAdoption(options, preview, plan);
@@ -251,7 +264,11 @@ function validateFrozen(intent, options, history) {
   assert(previous, 'authority predecessor missing');
   confirmationFor(options, tx.observation, previous);
   assert(intent.event_id === options.eventId && equal(tx.confirmation, options.confirmation) && equal(tx.recipient, options.recipient), 'frozen authority authorization changed');
-  if (options.observation) assert(equal(normalizedObservation(options.observation, tx.confirmation, intent.prepared_at), tx.observation), 'frozen authority observation changed');
+  if (options.observation) {
+    // A legacy intent must still be readable for withdrawal. Never rewrite it.
+    const raw = normalizedObservation(options.observation, tx.confirmation, intent.prepared_at);
+    assert(equal(raw, tx.observation) || equal(normalizedObservation(raw, tx.confirmation, intent.prepared_at, previous), tx.observation), 'frozen authority observation changed');
+  }
   assertStorage(tx.observation, options);
   for (const item of tx.plan) {
     const before = Buffer.from(item.before, 'base64'), after = Buffer.from(item.after, 'base64');
@@ -323,6 +340,9 @@ function completionScope(intent) {
 }
 function forward(intent, options, paths) {
   const history = historyFor(options); validateFrozen(intent, options, history);
+  const predecessor = history.records.find(record => record.seal_digest === intent.previous_seal_digest);
+  assert(historicalLimits(predecessor).every(limit => authorityRestrictions(intent.transaction).includes(limit)),
+    'frozen authority intent cannot preserve historical restrictions; keep dispatch stopped and review withdrawal');
   assert(!history.authority_withdrawals.some(item => item.intent_digest === intent.recovery_digest), 'withdrawn authority event cannot be revived');
   const committed = history.records.find(record => record.authority_recovery?.intent_digest === intent.recovery_digest);
   const latest = history.records.at(-1);

@@ -17,7 +17,7 @@ const { finishCleanup } = require('./SessionDeskTestLifecycle.cjs');
   }
   const html = fs.readFileSync(path.join(__dirname, '../../实用小工具/Codex会话交接评估/windows-local/desk.html'), 'utf8');
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const startup = script.indexOf("render();api('/api/tasks')");
+  const startup = script.indexOf("\ntrackPage(++pageGeneration);");
   assert.ok(startup > 0, 'locate startup without running service requests');
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   let primaryError;

@@ -1,5 +1,6 @@
 ﻿[CmdletBinding()]
-param([switch]$NoBrowser, [switch]$Synthetic, [ValidatePattern('^[a-zA-Z0-9-]{1,40}$')][string]$Instance = 'main')
+param([switch]$NoBrowser, [switch]$Synthetic, [ValidatePattern('^[a-zA-Z0-9-]{1,40}$')][string]$Instance = 'main',
+      [switch]$Supervise, [switch]$Managed, [switch]$Background)
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object Text.UTF8Encoding($false)
 $bom = New-Object Text.UTF8Encoding($true)
@@ -25,6 +26,9 @@ $connectionPath = Join-Path $data 'connection.json'
 $lock = $null
 $listener = $null
 $jobs = @{}
+$pageSockets = @{}
+$pageTickets = @{}
+$lostPages = @{}
 $lockOwned = $false
 try {
     . (Join-Path $PSScriptRoot 'Read-DeskMetadata.ps1')
@@ -96,6 +100,9 @@ function Error-Text([string]$Message) {
         '待编辑任务不存在，请重新加载页面。'='The task being edited no longer exists. Reload the page.'
         '该任务正在查询，请稍后删除。'='This task is running. Wait before deleting it.'
         '不支持的清单操作。'='Unsupported list action.'
+        '清单未保存。请检查清单和备份是否只读或被占用，再重试。'='List not saved. Check whether the list or backup is read-only or in use, then retry.'
+        '清除历史失败，已恢复原清单。'='Could not clear history. The original list was restored.'
+        '清除历史和恢复清单都失败。请检查本地清单和备份，勿重复删除。'='History cleanup and list recovery both failed. Check the local list and backup before retrying.'
         '查询进行中，请稍后排序。'='A query is running. Wait before sorting.'
         '请先保存该任务。'='Save this task first.'
         '本首版固定隔离验证模式：该 ID 没有虚构输入，不会读取真实会话。'='This build only uses isolated synthetic data. This ID has no fixture; real sessions will not be read.'
@@ -135,6 +142,7 @@ function Test-ExistingDeskHealthy([string]$ConnectionText) {
         $request.Timeout = 750
         $request.ReadWriteTimeout = 200
         $request.Headers['X-SessionDesk'] = $match.Groups[2].Value
+        if (-not $NoBrowser) { $request.Headers['X-Desk-Reopen'] = '1' }
         $deadlineMilliseconds = 1500
         $stopwatch = [Diagnostics.Stopwatch]::StartNew()
         $legacy = $false
@@ -214,24 +222,31 @@ function Show-StartupError([string]$Message) {
     } catch {}
 }
 function Write-Atomic([string]$Path, [string]$Text) {
-    $temp = $Path + '.pending'
-    for ($attempt = 0; $attempt -lt 8; $attempt++) {
-        try {
-            [IO.File]::WriteAllText($temp, $Text, $utf8)
-            break
-        } catch [IO.IOException] {
-            if ($attempt -eq 7) { throw }
-            Start-Sleep -Milliseconds (100 * ($attempt + 1))
+    # A stale or locked scratch file must not block every list action.
+    $temp = if ($Path -eq $tasksPath) { $Path + '.' + [guid]::NewGuid().ToString('N') + '.pending' } else { $Path + '.pending' }
+    try {
+        for ($attempt = 0; $attempt -lt 8; $attempt++) {
+            try {
+                [IO.File]::WriteAllText($temp, $Text, $utf8)
+                break
+            } catch [IO.IOException] {
+                if ($attempt -eq 7) { throw }
+                Start-Sleep -Milliseconds (100 * ($attempt + 1))
+            }
         }
-    }
-    for ($attempt = 0; $attempt -lt 8; $attempt++) {
-        try {
-            if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temp, $Path, $Path + '.bak') }
-            else { [IO.File]::Move($temp, $Path) }
-            return
-        } catch [IO.IOException] {
-            if ($attempt -eq 7) { throw }
-            Start-Sleep -Milliseconds (100 * ($attempt + 1))
+        for ($attempt = 0; $attempt -lt 8; $attempt++) {
+            try {
+                if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temp, $Path, $Path + '.bak') }
+                else { [IO.File]::Move($temp, $Path) }
+                return
+            } catch [IO.IOException] {
+                if ($attempt -eq 7) { throw }
+                Start-Sleep -Milliseconds (100 * ($attempt + 1))
+            }
+        }
+    } finally {
+        if ($Path -eq $tasksPath -and [IO.File]::Exists($temp)) {
+            try { [IO.File]::Delete($temp) } catch { Write-Warning 'Could not remove the temporary task list.' }
         }
     }
 }
@@ -246,7 +261,7 @@ function Send-Body($Context, [int]$Status, [string]$Text, [string]$Type = 'appli
     $response.Headers['Cache-Control'] = 'no-store'
     $response.Headers['X-Content-Type-Options'] = 'nosniff'
     $response.Headers['Referrer-Policy'] = 'no-referrer'
-    $response.Headers['Content-Security-Policy'] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    $response.Headers['Content-Security-Policy'] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:$port; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     $bytes = $utf8.GetBytes($Text)
     $response.ContentLength64 = $bytes.Length
     try { $response.OutputStream.Write($bytes, 0, $bytes.Length) } finally { $response.Close() }
@@ -378,9 +393,154 @@ function Update-Job($Job) {
     }
     return @{id=$Job.id;run=$Job.run;language=$Job.language;state=$Job.state;output=$Job.output;error=$Job.error;finished=$Job.finished;nameChange=$Job.nameChange;metadataWarning=$Job.metadataWarning;level=$Job.level;score=$Job.score;contextPercent=$Job.contextPercent;contextInputTokens=$Job.contextInputTokens;contextObservedAt=$Job.contextObservedAt;assessmentVersion=$Job.assessmentVersion;contextGrowth=$Job.contextGrowth;roundsToObservation=$Job.roundsToObservation;scoreBasis=$Job.scoreBasis;sourceChanged=$false;historySaved=$Job.historySaved;reportAvailable=($Job.state -eq 'done')}
 }
+# A page owns a socket, not a JavaScript timer. Chromium can suspend timers
+# in hidden tabs. The OS closes the socket even if the renderer crashes.
+function Update-DeskPages($Now) {
+    # A suspended host cannot run either endpoint. Give any interrupted page
+    # a fresh recovery window on resume, even if it disconnected before sleep.
+    foreach ($id in @($lostPages.Keys)) {
+        if ($listenerResumed) { $lostPages[$id] = $Now + 90 }
+        if ($lostPages[$id] -le $Now) { $lostPages.Remove($id) }
+    }
+    foreach ($key in @($pageTickets.Keys)) {
+        if ($pageTickets[$key].expires -le $Now) { $pageTickets.Remove($key) }
+    }
+    foreach ($key in @($pageSockets.Keys)) {
+        $page = $pageSockets[$key]
+        if (-not $page.read.IsCompleted) { continue }
+        # No application messages are expected. Observe faults on abrupt close.
+        $closed = $false
+        try {
+            $result = $page.read.GetAwaiter().GetResult()
+            $closed = $result.CloseStatusDescription -ceq 'pagehide'
+        } catch {}
+        if (-not $closed) { $lostPages[$page.id] = $Now + 90 }
+        $page.socket.Dispose()
+        $pageSockets.Remove($key)
+        if (-not $pageSockets.Count) { $script:exitAfter = $Now + 5 }
+    }
+}
+function New-DeskEndpoint {
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $random = New-Object byte[] 32
+    try { $rng.GetBytes($random) } finally { $rng.Dispose() }
+    $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $probe.Start()
+    try {
+        return @{port=$probe.LocalEndpoint.Port;token=([BitConverter]::ToString($random)).Replace('-','').ToLowerInvariant();prior=0}
+    } finally { $probe.Stop() }
+}
+
+# Start both long-lived processes without a console. Hiding an existing
+# console window can leave a terminal tab tied to the supervisor.
+function New-DeskProcessInfo([ValidateSet('Supervise','Managed')]$Role, [bool]$Recovering = $false) {
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -' + $Role + ' -Instance ' + $Instance
+    if ($Synthetic) { $info.Arguments += ' -Synthetic' }
+    if ($NoBrowser -or $Recovering) { $info.Arguments += ' -NoBrowser' }
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    return $info
+}
+
+# The double-click launcher waits for its own worker only. The endpoint stays
+# in memory and travels over a private stdin pipe, never on the command line.
+# No service installation, background scheduling or restart loop.
+function Start-GuardedDesk {
+    $endpoint = New-DeskEndpoint
+    for ($run = 0; $run -lt 2; $run++) {
+        $info = New-DeskProcessInfo -Role Managed -Recovering ($run -gt 0)
+        $info.RedirectStandardInput = $true
+        $info.RedirectStandardOutput = $true
+        $worker = [Diagnostics.Process]::Start($info)
+        try {
+            $queries = @{}
+            $connected = $false
+            $intentional = $false
+            $worker.StandardInput.WriteLine(($endpoint | ConvertTo-Json -Compress))
+            # Retain an OS handle for each live query before allowing it to
+            # write. PID reuse cannot redirect cleanup to another process.
+            while ($true) {
+                # Descendants may inherit a copy of the output pipe. The
+                # worker handle, not pipe EOF, determines when to clean up.
+                $incoming = $worker.StandardOutput.ReadLineAsync()
+                while (-not $incoming.Wait(500) -and -not $worker.HasExited) {}
+                if (-not $incoming.IsCompleted) { break }
+                $line = $incoming.GetAwaiter().GetResult()
+                if ($null -eq $line) { break }
+                if ($line -ceq 'DESK_PAGE_CONNECTED') { $connected = $true }
+                if ($line -ceq 'DESK_STOP') { $intentional = $true }
+                if ($line -cmatch '^DESK_QUERY ([0-9]+) ([0-9]+)$') {
+                    $queryId = [int]$Matches[1]
+                    $startedAt = [long]$Matches[2]
+                    foreach ($key in @($queries.Keys)) {
+                        if ($queries[$key].HasExited) { $queries[$key].Dispose();$queries.Remove($key) }
+                    }
+                    $answer = 'DENIED'
+                    try {
+                        $query = [Diagnostics.Process]::GetProcessById($queryId)
+                        [void]$query.Handle
+                        if ($query.StartTime.ToFileTimeUtc() -eq $startedAt) {
+                            $queries[$queryId] = $query
+                            $answer = 'READY'
+                        } else { $query.Dispose() }
+                    } catch {}
+                    try { $worker.StandardInput.WriteLine($answer) } catch {}
+                }
+            }
+            $worker.WaitForExit()
+            $unconfirmed = [Collections.Generic.List[Exception]]::new()
+            foreach ($query in $queries.Values) {
+                try {
+                    if (-not $query.HasExited) {
+                        try { $query.Kill() } catch { if (-not $query.HasExited) { throw } }
+                        if (-not $query.WaitForExit(5000)) { throw 'Previous query cleanup not confirmed.' }
+                    }
+                } catch { $unconfirmed.Add($_.Exception) }
+            }
+            if ($unconfirmed.Count) {
+                $message = '旧查询未能全部确认退出，已停止自动恢复。 / Previous query cleanup incomplete. Recovery stopped.'
+                Write-StartupError $message
+                throw [AggregateException]::new($message,[Exception[]]$unconfirmed.ToArray())
+            }
+            if ($run -or -not $connected -or $intentional -or -not [IO.File]::Exists($connectionPath)) {
+                return $worker.ExitCode
+            }
+            $endpoint.prior = $worker.Id
+        } finally {
+            foreach ($query in $queries.Values) { $query.Dispose() }
+            $worker.Dispose()
+        }
+    }
+}
+if ($Background -and -not $Supervise) { throw 'Invalid launcher mode.' }
+if ($Supervise) {
+    if ($Managed) { throw 'Invalid launcher mode.' }
+    if ($Background) {
+        # Only this short-lived bootstrap belongs to the calling .cmd.
+        try {
+            $guard = [Diagnostics.Process]::Start((New-DeskProcessInfo -Role Supervise))
+            $guard.Dispose()
+            exit 0
+        } catch {
+            Write-StartupError $_.Exception.Message
+            if (-not $NoBrowser) { Show-StartupError $_.Exception.Message }
+            exit 1
+        }
+    }
+    exit (Start-GuardedDesk)
+}
+$endpoint = $null
+$hadPage = $false
 $deskPrimaryFailure = $null
 try {
     try {
+        if ($Managed) {
+            if (-not [Console]::IsInputRedirected) { throw 'Missing launcher pipe.' }
+            $endpoint = [Console]::ReadLine() | ConvertFrom-Json
+            if ($endpoint.token -cnotmatch '^[a-f0-9]{64}$' -or [int]$endpoint.port -lt 1024 -or [int]$endpoint.port -gt 65535) { throw 'Invalid launcher endpoint.' }
+        }
         $lockPath = Join-Path $data 'server.lock'
         $lastTestedConnection = $null
         for ($attempt = 0; $attempt -lt 40; $attempt++) {
@@ -389,6 +549,7 @@ try {
                 $lockOwned=$true
                 break
             } catch [IO.IOException] {
+                if ($endpoint.prior) { exit 0 }
                 $currentConnection = $null
                 if ([IO.File]::Exists($connectionPath)) {
                     try { $currentConnection = [IO.File]::ReadAllText($connectionPath) } catch {}
@@ -428,6 +589,14 @@ try {
             exit 0
         }
         throw '本地工作台锁已被占用，但连接文件或健康检查无效；为避免误报“已启动”，已停止。 / The desk lock is held, but its connection or health check is invalid; startup stopped to avoid a false success.'
+    }
+    if ($endpoint.prior) {
+        # Recheck under the writer lock. Never adopt an endpoint from disk,
+        # revive a clean shutdown, or overwrite a replacement instance.
+        if (-not [IO.File]::Exists($connectionPath)) { exit 0 }
+        $prior = [IO.File]::ReadAllText($connectionPath) | ConvertFrom-Json
+        $expected = 'http://127.0.0.1:' + $endpoint.port + '/#' + $endpoint.token
+        if ($prior.pid -ne $endpoint.prior -or $prior.url -cne $expected -or $prior.mode -cne $mode) { exit 0 }
     }
     $tasksPath = Join-Path $data 'tasks.json'
     $script:taskList = @()
@@ -506,22 +675,46 @@ try {
     [IO.File]::WriteAllText((Join-Path $runtime 'isolated-analyzer.ps1'),$isolated,$bom)
     [IO.File]::WriteAllText((Join-Path $runtime 'Invoke-IsolatedAnalyzer.ps1'),[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-IsolatedAnalyzer.ps1')),$bom)
     $powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    $rng=[Security.Cryptography.RandomNumberGenerator]::Create();$random=New-Object byte[] 32;$rng.GetBytes($random);$rng.Dispose()
-    $token=([BitConverter]::ToString($random)).Replace('-','').ToLowerInvariant()
-    $probe=New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,0);$probe.Start();$port=$probe.LocalEndpoint.Port;$probe.Stop()
+    if (-not $Managed) { $endpoint = New-DeskEndpoint }
+    $port = [int]$endpoint.port
+    $token = [string]$endpoint.token
     $base="http://127.0.0.1:$port"
     $listener=New-Object Net.HttpListener;$listener.Prefixes.Add($base+'/');$listener.Start()
     $connectionUrl = $base+'/#'+$token
-    Write-Atomic $connectionPath (@{url=$connectionUrl;port=$port;mode=$mode;pid=$PID} | ConvertTo-Json)
+    Write-Atomic $connectionPath (@{url=$connectionUrl;port=$port;mode=$mode;pid=$PID;recovered=[bool]$endpoint.prior} | ConvertTo-Json)
     Clear-StartupError
     if (-not $NoBrowser) { Start-Process $connectionUrl | Out-Null }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $nextTick = 0
+    $listenerResumed = $false
+    $reopenUntil = 0
+    # A headless API client may never open a page.
+    $exitAfter = if ($NoBrowser -and -not $endpoint.prior) { $null } else { 120 }
     $stopping=$false
     $waiting=$listener.BeginGetContext($null,$null)
     while (-not $stopping) {
-        if (-not $waiting.AsyncWaitHandle.WaitOne(250)) {
-            foreach ($job in @($jobs.Values)) { Update-Job $job | Out-Null }
-            continue
+        $now = $clock.Elapsed.TotalSeconds
+        if ($now -ge $nextTick) {
+            Update-DeskPages $now
+            $listenerResumed = $false
+            $nextTick = $now + 0.2
+            $busy = $false
+            foreach ($job in @($jobs.Values)) {
+                if ($job.state -ne 'running') { continue }
+                Update-Job $job | Out-Null
+                if ($job.state -eq 'running') { $busy = $true }
+            }
+            # Finish accepted work before closing. If a child cannot be
+            # stopped, fall through to bounded cleanup and retain evidence.
+            if (-not $lostPages.Count -and $null -ne $exitAfter -and $now -ge $exitAfter -and $now -ge $reopenUntil -and
+                (-not $busy -or $now -ge $exitAfter + 135)) { break }
         }
+        # Only a pause during this bounded listener wait indicates suspension.
+        # Slow query cleanup or file operations must not renew lost pages.
+        $waitStart = $clock.Elapsed.TotalSeconds
+        $received = $waiting.AsyncWaitHandle.WaitOne(250)
+        if ($clock.Elapsed.TotalSeconds - $waitStart -gt 3) { $listenerResumed = $true }
+        if (-not $received) { continue }
         $context=$listener.EndGetContext($waiting)
         $waiting=$listener.BeginGetContext($null,$null)
         $request=$context.Request
@@ -532,8 +725,67 @@ try {
             if ($origin -and $origin -ne $base) { Send-Json $context @{error='请求来源不匹配。'} 403;continue }
             $route=$request.Url.AbsolutePath
             if ($route -eq '/' -and $request.HttpMethod -eq 'GET') { Send-Body $context 200 ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'desk.html'))) 'text/html; charset=utf-8';continue }
+            if ($route -eq '/api/page' -and $request.IsWebSocketRequest) {
+                $key = $request.Headers['Sec-WebSocket-Protocol']
+                if ($origin -cne $base -or $key -cnotmatch '^desk[.][a-f0-9]{32}$' -or
+                    -not $pageTickets.ContainsKey($key) -or $pageTickets[$key].expires -le $clock.Elapsed.TotalSeconds) {
+                    Send-Json $context @{error='Invalid page ticket.'} 403;continue
+                }
+                $pageId = $pageTickets[$key].id
+                $pageTickets.Remove($key)
+                $socket = $context.AcceptWebSocketAsync($key).GetAwaiter().GetResult().WebSocket
+                try {
+                    $buffer = [ArraySegment[byte]]::new([byte[]]::new(16))
+                    $read = $socket.ReceiveAsync($buffer,[Threading.CancellationToken]::None)
+                    # A delayed close from an old socket cannot evict its replacement.
+                    foreach ($old in @($pageSockets.Keys)) {
+                        if ($pageSockets[$old].id -ceq $pageId) {
+                            $pageSockets[$old].socket.Dispose()
+                            $pageSockets.Remove($old)
+                        }
+                    }
+                    if ($Managed -and -not $hadPage) {
+                        $hadPage = $true
+                        try { [Console]::WriteLine('DESK_PAGE_CONNECTED') } catch {}
+                    }
+                    $lostPages.Remove($pageId)
+                    $pageSockets[$key] = @{socket=$socket;read=$read;id=$pageId}
+                    $exitAfter = $null
+                    $reopenUntil = 0
+                } catch { $socket.Dispose();throw }
+                continue
+            }
             if ($request.Headers['X-SessionDesk'] -cne $token) { Send-Json $context @{error='连接凭证无效，请双击启动入口重新打开。'} 403;continue }
-            if ($request.HttpMethod -eq 'GET' -and $route -eq '/api/health') { Send-Json $context @{service='codex-session-desk';api_version=1};continue }
+            if ($request.HttpMethod -eq 'POST' -and $route -eq '/api/page-release') {
+                $body = Read-Body $request
+                $key = [string]$body.ticket
+                $pageId = [string]$body.pageId
+                if ($pageId -cmatch '^[a-f0-9]{32}$') {
+                    $lostPages.Remove($pageId)
+                    if ($pageSockets.ContainsKey($key) -and $pageSockets[$key].id -ceq $pageId) {
+                        $pageSockets[$key].socket.Dispose()
+                        $pageSockets.Remove($key)
+                    }
+                    if (-not $pageSockets.Count) { $exitAfter = $clock.Elapsed.TotalSeconds + 5 }
+                }
+                Send-Json $context @{released=$true};continue
+            }
+            if ($request.HttpMethod -eq 'POST' -and $route -eq '/api/page-ticket') {
+                # Only a short-lived, single-use ticket travels in the upgrade.
+                $body = Read-Body $request
+                $ticket = 'desk.' + [guid]::NewGuid().ToString('N')
+                $pageId = if ($body.pageId -cmatch '^[a-f0-9]{32}$') { [string]$body.pageId } else { $ticket }
+                $pageTickets[$ticket] = @{expires=$clock.Elapsed.TotalSeconds + 10;id=$pageId}
+                if ($null -ne $exitAfter) { $exitAfter = [Math]::Max([double]$exitAfter, $clock.Elapsed.TotalSeconds + 5) }
+                elseif (-not $pageSockets.Count) { $exitAfter = $clock.Elapsed.TotalSeconds + 15 }
+                Send-Json $context @{ticket=$ticket};continue
+            }
+            if ($request.HttpMethod -eq 'GET' -and $route -eq '/api/health') {
+                # Only a verified launcher opening a browser reserves time.
+                # Ordinary probes must never prevent orphan cleanup.
+                if ($request.Headers['X-Desk-Reopen'] -ceq '1') { $reopenUntil = $clock.Elapsed.TotalSeconds + 10 }
+                Send-Json $context @{service='codex-session-desk';api_version=1};continue
+            }
             if ($request.HttpMethod -eq 'GET' -and $route -eq '/api/tasks') { Sync-Metadata;Send-Json $context @{tasks=@($script:taskList);language=$script:language;mode=$mode;version='0.2.0-dev.10'};continue }
             if ($request.HttpMethod -eq 'GET' -and $route -eq '/api/history') {
                 $id=$request.QueryString['id']
@@ -565,8 +817,7 @@ try {
                 } elseif ($body.action -eq 'delete') {
                     if ($jobs.ContainsKey($id) -and (Update-Job $jobs[$id]).state -eq 'running') { throw '该任务正在查询，请稍后删除。' }
                     $newList=@($script:taskList | Where-Object { $_.id -ne $id })
-                    Write-Snapshot $id @()
-                    if ($jobs.ContainsKey($id)) { $jobs.Remove($id) }
+                    if ($newList.Count -eq $script:taskList.Count) { throw '请先保存该任务。' }
                 } elseif ($body.action -eq 'move') {
                     $newList=@($script:taskList);$index=-1
                     for($i=0;$i -lt $newList.Count;$i++){if($newList[$i].id -eq $id){$index=$i;break}}
@@ -608,7 +859,22 @@ try {
                     $newList=@(foreach($key in $keys){Get-ProjectTaskOrder $groups[$key]})
                 } else { throw '不支持的清单操作。' }
                 $old=$script:taskList;$script:taskList=$newList
-                try { Save-Tasks } catch { $script:taskList=$old;throw }
+                try { Save-Tasks } catch {
+                    $script:taskList=$old
+                    throw '清单未保存。请检查清单和备份是否只读或被占用，再重试。'
+                }
+                if ($body.action -eq 'delete') {
+                    # Preserve the last successful result until list persistence succeeds.
+                    try { Write-Snapshot $id @() } catch {
+                        $script:taskList=$old
+                        try { Save-Tasks } catch {
+                            $script:taskList=$newList
+                            throw '清除历史和恢复清单都失败。请检查本地清单和备份，勿重复删除。'
+                        }
+                        throw '清除历史失败，已恢复原清单。'
+                    }
+                    if ($jobs.ContainsKey($id)) { $jobs.Remove($id) }
+                }
                 Send-Json $context @{tasks=@($script:taskList)};continue
             }
             if ($request.HttpMethod -eq 'POST' -and $route -eq '/api/query') {
@@ -632,7 +898,20 @@ try {
                 $info.Arguments+=' -Language "'+$queryLanguage+'" -MetadataPath "'+$metadata+'"'
                 $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
                 $info.StandardOutputEncoding=$utf8;$info.StandardErrorEncoding=$utf8
+                if ($Managed) { $info.RedirectStandardInput=$true;$info.Arguments+=' -WaitForDesk' }
                 $process=New-Object Diagnostics.Process;$process.StartInfo=$info;[void]$process.Start()
+                if ($Managed) {
+                    try {
+                        [Console]::WriteLine(('DESK_QUERY {0} {1}' -f $process.Id,$process.StartTime.ToFileTimeUtc()))
+                        if ([Console]::ReadLine() -cne 'READY') { throw 'Query ownership not confirmed.' }
+                        $process.StandardInput.WriteLine('START')
+                    } catch {
+                        $process.StandardInput.Close()
+                        $process.Dispose()
+                        throw
+                    }
+                    $process.StandardInput.Close()
+                }
                 $job=@{id=$id;run=[guid]::NewGuid().ToString();state='running';output='';error='';finished=$null;started=[DateTime]::UtcNow;process=$process;stdout=$process.StandardOutput.ReadToEndAsync();stderr=$process.StandardError.ReadToEndAsync();report=$report;timedOut=$false}
                 $job.language=$queryLanguage;$job.metadata=$metadata;$job.nameChange=$null;$job.metadataWarning=$false;$job.level='unknown';$job.score=$null;$job.contextPercent=$null;$job.contextInputTokens=$null;$job.contextObservedAt=$null;$job.assessmentVersion=$null;$job.contextGrowth=$null;$job.roundsToObservation=$null;$job.scoreBasis=$null
                 $jobs[$id]=$job;Send-Json $context (Update-Job $job);continue
@@ -655,7 +934,9 @@ try {
                         $job.process.Dispose()
                     }
                 }
-                Send-Json $context @{stopped=$true};$stopping=$true;continue
+                if ($Managed) { try { [Console]::WriteLine('DESK_STOP') } catch {} }
+                $stopping=$true
+                Send-Json $context @{stopped=$true};continue
             }
             Send-Json $context @{error='接口不存在。'} 404
         } catch { try { Send-Json $context @{error=$_.Exception.Message} 400 } catch {} }
@@ -666,6 +947,7 @@ try {
     if (-not $NoBrowser) { Show-StartupError $_.Exception.Message }
     throw
 } finally {
+    if ($Managed) { try { [Console]::WriteLine('DESK_STOP') } catch {} }
     $cleanupErrors = [Collections.Generic.List[Exception]]::new()
     foreach ($job in @($jobs.Values)) {
         if ($job.state -eq 'running') {
@@ -673,6 +955,7 @@ try {
             catch { $cleanupErrors.Add($_.Exception) }
         }
     }
+    foreach ($page in $pageSockets.Values) { $page.socket.Dispose() }
     if ($listener) { $listener.Close() }
     if ($cleanupErrors.Count -eq 0 -and $lockOwned -and $connectionUrl -and [IO.File]::Exists($connectionPath)) {
         try {

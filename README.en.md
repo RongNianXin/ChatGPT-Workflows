@@ -36,9 +36,9 @@ Let scripts handle fixed checks so AI does less repetitive work, while preservin
 > [!TIP]
 > **Maintenance status: active.** New workflows, troubleshooting notes, and local tools are added after verification. See the [changelog](CHANGELOG.md) and commit history for the actual record.
 
-## Latest update · 2026-12-18
+## Latest update · 2026-12-22
 
-The new [conversation prompts component](SHOWCASE.md#dialog-trigger) checks dates, revisions and milestones on a user turn. Windows share a local delivery record. The [troubleshooting guide](故障排查与解决经验/README.en.md) now covers missing tool results and revisits previously resolved cases. [Change details](CHANGELOG.md)
+The source version of [Windows Session Desk](实用小工具/Codex会话交接评估/README.en.md) runs in the background and exits after the last tab closes. Handoffs check inherited restrictions and receiver files. The [operator manual](总指挥工作流/第二代总指挥的工作模式/01-操作者操作手册.md) has shorter introductions. Local image edits now require a pixel comparison outside the selection. Local checks now follow the [scope of the changes](AGENTS.md#本仓库同步前的测试分级). See [change details](CHANGELOG.md), [troubleshooting](故障排查与解决经验/README.en.md) and [conversation prompts](SHOWCASE.md#dialog-trigger).
 
 ## Start here
 
@@ -168,4 +168,4 @@ Released under the [MIT License](LICENSE).
 
 This project acknowledges the [LINUX DO](https://linux.do/) community and supports sincere, friendly knowledge sharing and exchange.
 
-<!-- README-SOURCE-SHA256: e705dcaa87d398c9933d648851775586db5e19ae1475f81a762a74f7dc1e6053 -->
+<!-- README-SOURCE-SHA256: e12402151b1c9f57751569d54f05a66ba81f8b1e9f04654c5cc0e899d1d4d1c8 -->

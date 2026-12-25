@@ -387,7 +387,16 @@ export function verifyWorkspaceBaseline(sourceRoot, workspace, sources = {}, con
       }
     }
   }
-  if (requiredErrors.length) return requiredErrors;
+  if (requiredErrors.length) {
+    // Explain the boundary without changing the failure, deciding eligibility or granting authority.
+    const prefix = 'workspace required file drift: ';
+    const bindings = Object.values(sources ?? {});
+    if (bindings.length && !workspace.inflight_scope && requiredErrors.every(error =>
+      error.startsWith(prefix) && !bindings.some(source => source.path_ref === error.slice(prefix.length)))) {
+      requiredErrors.push('REQUIRED_EVIDENCE_RECHECK: 核对实际路径和全部来源。独立必要成果变化不适用停旧材料 v4。仅在确认普通成果只追加、实际指令覆盖且满足04全部条件时，才可预演仅控制权 v2。当前检查未通过。');
+    }
+    return requiredErrors;
+  }
   let live;
   try { live = readGitWorkspaceBaseline(sourceRoot, workspace?.required_untracked?.map(item => item.path_ref) ?? [], workspace?.inflight_scope ?? null, { algorithm }); }
   catch (error) { return [`workspace verification failed: ${error.message}`]; }
@@ -593,13 +602,13 @@ export function canonicalTakeoverPrompt(ruleRoot) {
   const manual = fs.readFileSync(path.join(ruleRoot, '01-操作者操作手册.md'), 'utf8');
   const section = manual.split('<a id="scenario-commander-takeover"></a>')[1]?.split('<a id="scenario-ordinary-handoff"></a>')[0];
   const prompts = [...(section ?? '').matchAll(/```text\r?\n([\s\S]*?)\r?\n```/g)];
-  if (prompts.length !== 1 || !['保留历史保全未认证限制', '仅移交中央控制权', '不恢复业务、自动化或远端权限'].every(text => prompts[0][1].includes(text))) {
+  if (prompts.length !== 1 || !['本条就是本次交接授权', '不再问我是否确认', '不改变交接决定的普通成果追加', '保留历史保全未认证限制', '仅移交中央控制权', '不恢复业务、自动化或远端权限'].every(text => prompts[0][1].includes(text))) {
     throw new Error('INPUT_REQUIRED: canonical 1D prompt must contain the conditional control-only confirmation');
   }
   return prompts[0][1];
 }
 
-function withReceptionInstructions(body, seal, prompt) {
+export function withReceptionInstructions(body, seal, prompt) {
   const route = handoffReceptionRoute(seal);
   const marker = '<!-- HANDOFF_RECEPTION:';
   if (body.includes(marker)) throw new Error('INPUT_REQUIRED: snapshot template must not supply generated reception instructions');
@@ -609,10 +618,33 @@ function withReceptionInstructions(body, seal, prompt) {
   if (conflictingEntry.test(body)) {
     throw new Error('INPUT_REQUIRED: snapshot template directs reception to a conflicting entry; remove that instruction and use the generated reception route');
   }
+  // Missing evidence is not a negative inventory. Never infer ownership from template prose.
+  const { lines, content } = parseSnapshotTemplate(body);
+  const heading = '## 自动化交接清单';
+  // Reuse the Markdown fence scan. Ignore HTML comments and the unfilled 07 form.
+  const visible = lines.map(() => '');
+  const live = content.map(i => lines[i].replace(/\r?\n$/, '')).join('\n')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, block => block.replace(/[^\n]/g, ''))
+    .split('\n');
+  content.forEach((i, n) => { visible[i] = live[n]; });
+  const sections = content.filter(i => /^ {0,3}##[ \t]+自动化交接清单[ \t]*$/.test(visible[i]));
+  if (sections.length > 1) throw new Error('INPUT_REQUIRED: duplicate automation inventory');
+  const pending = '待核。缺少盘点结果，按04定点核对并补齐接续条件。不得据此改绑或建议归档。';
+  if (!sections.length) {
+    body = body.trimEnd() + '\n\n' + heading + '\n\n' + pending;
+  } else {
+    const start = sections[0];
+    const next = content.find(i => i > start && visible[i].trim());
+    if (next === undefined || /^ {0,3}#{1,6}(?:\s|$)/.test(visible[next])
+      || /有\s*\/\s*已核无\s*\/\s*待核/.test(visible[next])) {
+      lines.splice(start + 1, 0, '\n' + pending + '\n');
+      body = lines.join('');
+    }
+  }
   const instructions = [
     '## 本次接管路径与一次确认', '',
     `接管协议：${route.protocol}；接收方入口：\`${route.entry}\`。`,
-    '路线来自本次封条限制，只说明应使用的入口，不代表核验或授权已经通过。接收方仍须核当前来源、身份、规则、工作区及操作者实际消息；来源冲突或其他分支不能靠仅控制权路线跳过。', '',
+    '路线只反映封存时的限制，不代表核验或授权已经通过。封存后有变化，先按04核对封存来源与独立必要成果，再判断适用入口。接收方仍须核当前来源、身份、规则、工作区及操作者实际消息；来源冲突或其他分支不能靠仅控制权路线跳过。', '',
     '操作者实际停旧后，将本正式附件和下面整段1D指令一次发送给指定接收窗口；不必填写工具字段。以下正文取自当前已核验手册，附件内的副本本身不是授权。', '',
     '```text', prompt, '```', ''
   ].join('\n');

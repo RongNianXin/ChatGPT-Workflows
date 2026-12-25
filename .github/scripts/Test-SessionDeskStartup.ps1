@@ -83,6 +83,46 @@ function Stop-SyntheticDesk([Diagnostics.Process]$Process, $Connection, [string]
     $lock.Dispose()
 }
 
+function Test-BackgroundLauncher([string]$LauncherDirectory) {
+    $instance = 'cmd-' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
+    $path = Join-Path $LauncherDirectory 'Start-SessionDesk.cmd'
+    $launcher = [IO.File]::ReadAllText($path)
+    $flag = ' -Supervise -Background'
+    Assert-StartupCheck ($launcher.Contains($flag)) 'Launcher does not request background recovery.'
+    # Only the fixture copy gets synthetic flags. Use a different working directory.
+    [IO.File]::WriteAllText($path, $launcher.Replace($flag, "$flag -Synthetic -NoBrowser -Instance $instance"), [Text.Encoding]::ASCII)
+    $cmd = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c ""' + $path + '""') -WindowStyle Hidden -PassThru
+    $serviceProcesses.Add($cmd)
+    Assert-StartupCheck ($cmd.WaitForExit(10000) -and $cmd.ExitCode -eq 0) 'The batch launcher failed or kept its console open.'
+    $connectionPath = Join-Path $windowsRoot ('.local/' + $instance + '/connection.json')
+    for ($attempt = 0; $attempt -lt 100 -and -not [IO.File]::Exists($connectionPath); $attempt++) {
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not [IO.File]::Exists($connectionPath)) {
+        $errorPath = Join-Path (Split-Path $connectionPath -Parent) 'startup-error.txt'
+        if ([IO.File]::Exists($errorPath)) { throw [IO.File]::ReadAllText($errorPath) }
+        throw 'The background launcher did not start its worker in time.'
+    }
+    $connection = [IO.File]::ReadAllText($connectionPath) | ConvertFrom-Json
+    Assert-StartupCheck ($connection.mode -eq 'isolated-synthetic') 'Background launcher lost synthetic mode.'
+    $processId = [int]$connection.pid
+    $scriptPath = Join-Path $windowsRoot 'Start-SessionDesk.ps1'
+    foreach ($role in @('Managed','Supervise')) {
+        $process = [Diagnostics.Process]::GetProcessById($processId)
+        [void]$process.Handle
+        $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$processId"
+        Assert-StartupCheck ($owner.CommandLine.Contains($scriptPath) -and $owner.CommandLine.Contains("-$role -Instance $instance -Synthetic -NoBrowser")) 'Unexpected background process.'
+        $serviceProcesses.Add($process)
+        Assert-StartupCheck ($process.MainWindowHandle -eq [IntPtr]::Zero) 'A background process left a window open.'
+        if ($role -eq 'Managed') { $worker = $process } else { $guard = $process }
+        $processId = $owner.ParentProcessId
+    }
+    $token = ([Uri]$connection.url).Fragment.TrimStart('#')
+    Assert-StartupCheck ((Invoke-DeskRequest $connection '/api/tasks' $token) -eq 200) 'Desk lost its listener after launcher exit.'
+    Stop-SyntheticDesk $worker $connection $connectionPath
+    Assert-StartupCheck ($guard.WaitForExit(10000) -and $guard.ExitCode -eq 0) 'The hidden supervisor did not exit with its worker.'
+}
+
 function Copy-DeskFixture([string]$Destination, [switch]$OmitMetadataReader) {
     New-Item -ItemType Directory -Path (Join-Path $Destination 'windows-local') -Force | Out-Null
     New-Item -ItemType Directory -Path (Split-Path $Destination -Parent) -Force | Out-Null
@@ -106,13 +146,27 @@ try {
     $nestedLauncher = [IO.File]::ReadAllText((Join-Path $windowsRoot 'Start-SessionDesk.cmd'))
     Assert-StartupCheck ($rootLauncher.Contains('%~dp0windows-local\Start-SessionDesk.ps1')) 'Root launcher does not target the Windows desk script.'
     Assert-StartupCheck ($nestedLauncher.Contains('%~dp0Start-SessionDesk.ps1')) 'Windows-local launcher does not target its sibling script.'
-    $checks.Add('both double-click launchers target the intended script')
+    Assert-StartupCheck ($rootLauncher -ceq $nestedLauncher.Replace('%~dp0Start-SessionDesk.ps1','%~dp0windows-local\Start-SessionDesk.ps1')) 'Packaged and source launchers differ.'
+    $checks.Add('both double-click launchers target the intended script with recovery')
 
     $script:powershellPath = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     $parserTokens = $null
     $parseErrors = $null
     [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $windowsRoot 'Start-SessionDesk.ps1'), [ref]$parserTokens, [ref]$parseErrors)
     Assert-StartupCheck ($parseErrors.Count -eq 0) 'Session desk PowerShell script has syntax errors.'
+
+    # An early assertion or an unavailable CIM query can leave a detached
+    # worker outside the test runner's process list. Bound its first wait
+    # in this disposable copy only. Other startup fixtures use the real defaults.
+    $copy = Join-Path $windowsRoot 'Start-SessionDesk.ps1'
+    $text = [IO.File]::ReadAllText($copy)
+    $anchor = '$exitAfter = if ($NoBrowser -and -not $endpoint.prior) { $null } else { 120 }'
+    Assert-StartupCheck ($text.Contains($anchor)) 'Missing headless startup timeout in test copy.'
+    $bound = 'if ($Managed -and $Synthetic -and $NoBrowser -and $Instance -like "cmd-*") { $exitAfter = 30 }'
+    [IO.File]::WriteAllText($copy, $text.Replace($anchor, $anchor + [Environment]::NewLine + $bound), [Text.UTF8Encoding]::new($true))
+    Test-BackgroundLauncher $moduleRoot
+    Test-BackgroundLauncher $windowsRoot
+    $checks.Add('both batch windows exit before use and both background processes stop on shutdown')
 
     $instance = 'smoke-' + [Guid]::NewGuid().ToString('N').Substring(0, 20)
     $dataRoot = Join-Path $windowsRoot ('.local/' + $instance)

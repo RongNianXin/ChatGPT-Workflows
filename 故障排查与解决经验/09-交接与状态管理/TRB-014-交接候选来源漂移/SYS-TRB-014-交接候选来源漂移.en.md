@@ -5,6 +5,14 @@
 | Case ID | `TRB-014` |
 | Status | Partially resolved. The official entry path was verified. Direct edits outside it are still possible. |
 
+## Append to a separate required file after sealing
+
+Reviewed 2026-12-23. Direct takeover reported `workspace required file drift`. The subsequent preview reported `stopped material protected snapshot changed`. All sealed sources matched. The changed file appeared only in the required file list. The recipient requested extra approval before checking which route applied. Both attempts stopped before registration.
+
+Preserve the additions. Check pending transactions, the original byte prefix and the actual operator message. Under rule 04, evaluate v2 for separate required evidence and v4 for ordinary sealed sources. Stop on mixed changes, altered frozen evidence or unverified additions.
+
+The regression `control-only preserves appended required-only work after remote-unknown material` in `.github/scripts/Test-Recover-CommanderAuthority.mjs` rejected a stale observation after another append. A fresh observation allowed control transfer and adoption while preserving the bytes and business restrictions. The live transfer was not replayed. Concurrent edits remain possible.
+
 ## Symptom
 
 After a commander creates and reads a handoff candidate, the outgoing window changes a control-plane file or another protected source. The receiving window then finds that the candidate digest no longer matches the live source and cannot take over directly. A source can also change after takeover, making the live source check fail.

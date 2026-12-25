@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "document_ref": "01-操作者操作手册.md",
-  "manual_sha256": "0c27d46e0e5191640a0c1f52a4307ee01fd4654425d0eb3d0efb703f38e76f27",
+  "manual_sha256": "a31b561ff5b8bd57db534cbafc6e82d98f48163f4e7b5373d993e6f911bb69bc",
   "sections": [
     {
       "anchor": null,
@@ -160,7 +160,9 @@
     {
       "anchor": "scenario-commander-start",
       "references": {
-        "scenario-goal-mode": "Gen1"
+        "scenario-goal-mode": "Gen1",
+        "scenario-commander-prepare": "1C",
+        "scenario-commander-takeover": "1D"
       },
       "history": []
     },
@@ -190,7 +192,8 @@
       "anchor": "scenario-commander-takeover",
       "references": {
         "scenario-commander-takeover": "1D",
-        "scenario-handoff-repair": "1I"
+        "scenario-handoff-repair": "1I",
+        "scenario-commander-prepare": "1C"
       },
       "history": []
     },
@@ -213,7 +216,8 @@
         "scenario-commander-prepare": "1C",
         "scenario-rule-refresh": "0A",
         "scenario-project-rule-broadcast": "0B",
-        "scenario-ordinary-takeover": "1F"
+        "scenario-ordinary-takeover": "1F",
+        "scenario-ordinary-handoff": "1E"
       },
       "history": []
     },
@@ -222,7 +226,8 @@
       "references": {
         "scenario-commander-prepare": "1C",
         "scenario-commander-takeover": "1D",
-        "scenario-interruption-recovery": "1G"
+        "scenario-interruption-recovery": "1G",
+        "scenario-contextless-recovery": "1H"
       },
       "history": []
     },
@@ -527,7 +532,9 @@
     },
     {
       "anchor": "scenario-issue-report",
-      "references": {},
+      "references": {
+        "scenario-workflow-assessment": "Gen3.2"
+      },
       "history": []
     },
     {

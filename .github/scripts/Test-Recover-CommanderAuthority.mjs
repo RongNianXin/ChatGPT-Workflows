@@ -27,11 +27,12 @@ const temp = fs.mkdtempSync(path.join(cache, 'authority-'));
 const workflowRoot = path.join(root, '总指挥工作流/第二代总指挥的工作模式'), manifestPath = path.join(workflowRoot, '规则刷新manifest.json');
 const platform = n => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
 let sequence = 0, passed = 0;
-function fixture({ external = false, trackedEntry = false, unknownRemote = false, reservedWithdrawal = false, controlOnly = false, historicalInventory = false, historicalRemoteUnknown = false, inventoryMismatch = null, continuityEvidence = false, adoptionProjections = false, projectionMode = null } = {}) {
+function fixture({ appendOnly = false, external = false, trackedEntry = false, unknownRemote = false, reservedWithdrawal = false, controlOnly = false, historicalInventory = false, historicalRemoteUnknown = false, inherited = [], visibleRegistry = false, inventoryMismatch = null, continuityEvidence = false, adoptionProjections = false, projectionMode = null } = {}) {
   const base = path.join(temp, String(++sequence)), sourceRoot = path.join(base, 'source'), externalControlPlaneRoot = external ? path.join(base, 'external') : undefined;
   fs.mkdirSync(sourceRoot, { recursive: true }); if (external) fs.mkdirSync(externalControlPlaneRoot);
   const git = args => { const result = synthetic.runSync('git', ['-C', sourceRoot, ...args], { encoding: 'utf8' }); assert.equal(result.status, 0, result.stderr); return result.stdout.trim(); };
   git(['init', '--quiet', '--initial-branch=main']); fs.writeFileSync(path.join(sourceRoot, '.gitignore'), '.control/\n/handoff/\n'); fs.writeFileSync(path.join(sourceRoot, 'product.txt'), 'accepted product\n');
+  if (visibleRegistry) fs.writeFileSync(path.join(sourceRoot, '.gitignore'), '.control/*\n!.control/status_index.md.receiver-adoption.*.json\n/handoff/\n');
   git(['add', '--', '.gitignore', 'product.txt']); git(['-c', 'user.name=Synthetic Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', 'synthetic']); git(['remote', 'add', 'origin', sourceRoot]);
   const stamp = '2026-01-01T00:00:00.000Z', sources = {}, rootRef = external ? 'external_control_plane' : 'source_root';
   for (const name of ['status_index', 'central_work_items', 'current_view', 'central_entry', 'workflow_enablement']) {
@@ -49,7 +50,7 @@ function fixture({ external = false, trackedEntry = false, unknownRemote = false
   const adoptionRequired = [];
   // Legacy authority cases stop at control completion; adoption-specific cases
   // opt in explicitly, so adding valid projections does not change old scenes.
-  const authorityOnlyFault = !adoptionProjections && projectionMode !== 'json-plan'
+  const authorityOnlyFault = !appendOnly && !adoptionProjections && projectionMode !== 'json-plan'
     ? { fault: point => { if (point === 'before-receiver-adoption') throw Error('preserve authority-only fixture'); } } : {};
   {
     fs.writeFileSync(path.join(sourceRoot, 'task_plan.md'), '<a id="current-plan"></a>\n# Current plan\n');
@@ -93,12 +94,20 @@ function fixture({ external = false, trackedEntry = false, unknownRemote = false
   if (adoptionRequired.length && !controlOnly) draft.workspace = { root_ref: '<PROJECT_ROOT>',
     ...readGitWorkspaceBaseline(sourceRoot, adoptionRequired.map(item => item.path_ref)), required_untracked: adoptionRequired };
   const sealDirectory = path.join(sourceRoot, '.control/seals');
+  if (inherited.length) {
+    draft.restrictions.push(...inherited);
+    draft.switch_status = 'READY_WITH_RESTRICTIONS';
+    draft.candidate_verification_status = 'PASS_WITH_RESTRICTIONS';
+  }
   const first = appendSeal(sealDirectory, draft, { sourceRoot, externalControlPlaneRoot });
   if (controlOnly) {
-    fs.appendFileSync(path.join(sourceRoot, 'product.txt'), 'accepted uncommitted result\n');
-    git(['add', '--', 'product.txt']); git(['-c', 'user.name=Synthetic Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', 'specialist result']);
-    fs.appendFileSync(path.join(sourceRoot, 'product.txt'), 'new dirty result\n');
-    fs.writeFileSync(path.join(sourceRoot, 'result.txt'), 'current required result\n');
+    if (appendOnly) fs.appendFileSync(path.join(sourceRoot, 'result.txt'), 'first addition\n');
+    else {
+      fs.appendFileSync(path.join(sourceRoot, 'product.txt'), 'accepted uncommitted result\n');
+      git(['add', '--', 'product.txt']); git(['-c', 'user.name=Synthetic Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', 'specialist result']);
+      fs.appendFileSync(path.join(sourceRoot, 'product.txt'), 'new dirty result\n');
+      fs.writeFileSync(path.join(sourceRoot, 'result.txt'), 'current required result\n');
+    }
     const observation = structuredClone(first); observation.fact_cutoff = observation.sealed_at = new Date().toISOString();
     if (historicalInventory) observation.rule_baseline = { rule_version: JSON.parse(fs.readFileSync(manifestPath)).rule_version, manifest_sha256: hash(fs.readFileSync(manifestPath)) };
     const required = first.workspace.required_untracked.map(f => ({ ...f, sha256: hash(fs.readFileSync(path.join(sourceRoot, f.path_ref))) }));
@@ -141,6 +150,36 @@ const onlyIndex = process.argv.indexOf('--only-check');
 const onlyName = onlyIndex < 0 ? null : process.argv[onlyIndex + 1];
 if (onlyIndex >= 0) assert.ok(onlyIndex === 2 && process.argv.length === 4 && onlyName, '--only-check expects exactly one case name');
 function check(name, run) { if (onlyName && name !== onlyName) return; if (process.argv.includes('--journal-boundaries') && !name.startsWith('protected journal boundary')) return; if (process.argv.includes('--protected-journal') && !name.startsWith('protected journal')) return; if (!resumeReached) { if (name !== resumeName) return; resumeReached = true; } if (process.argv.includes('--authority-only') && name.startsWith('receiver ')) return; if (process.argv.includes('--readiness') && !name.startsWith('receiver readiness')) return; if (process.argv.includes('--adoption-hardening') && !name.startsWith('receiver adoption hardening')) return; if (process.argv.includes('--adoption-continuity') && !name.startsWith('receiver adoption')) return; if (process.argv.includes('--journal-continuity') && !name.startsWith('new material')) return; if (process.argv.includes('--migration-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--control-only') && !name.startsWith('control-only') && !name.startsWith('restricted schema-5')) return; if (process.argv.includes('--inventory') && !name.startsWith('control-only inventory')) return; selectedChecks.push({ name, run }); }
+check('control-only remote recovery preserves both historical limits through adoption', () => {
+  const inherited = [HISTORICAL_WORKSPACE_RESTRICTION, 'HISTORICAL_SOURCE_PRESERVATION_UNVERIFIED'];
+  const f = fixture({ controlOnly: true, adoptionProjections: true, historicalInventory: true, historicalRemoteUnknown: true, inherited });
+  assert.deepEqual(f.observation.restrictions, []);
+  const plan = planAuthorityRecovery(f);
+  assert.deepEqual(plan.transaction.observation.restrictions, inherited);
+  assert.equal(readChain(f.sealDirectory).authority_intents.length, 0);
+  assert.throws(() => recoverCommanderAuthority({ ...f, fault: point => { if (point === 'after-intent') throw Error('interrupt'); } }), /interrupt/);
+  const result = recoverCommanderAuthority(f);
+  assert.equal(result.receiver_adoption.status, 'COMPLETED', result.receiver_adoption.error);
+  const readback = readCompletedAuthority(f);
+  assert.deepEqual(readback.business_dependency_restrictions, inherited);
+  assert.equal(readChain(f.sealDirectory).records.at(-1).generation, 2);
+  assert.deepEqual(f.observation.restrictions, []);
+});
+check('receiver readiness checks actual adoption files before control writes', () => {
+  const visible = fixture({ controlOnly: true, adoptionProjections: true, visibleRegistry: true });
+  assert.throws(() => planAuthorityRecovery(visible), /adoption attempt registry must be ignored/);
+  assert.equal(readChain(visible.sealDirectory).authority_intents.length, 0);
+  const f = fixture({ controlOnly: true, adoptionProjections: true });
+  const unignored = path.join(f.sourceRoot, 'visible');
+  assert.throws(() => planAuthorityRecovery({ ...f, receiverStateRoot: unignored }), /must be ignored/);
+  assert.equal(fs.existsSync(unignored), false);
+  assert.equal(readChain(f.sealDirectory).authority_intents.length, 0);
+  delete f.receiverStateRoot;
+  const result = recoverCommanderAuthority(f);
+  assert.equal(result.receiver_adoption.status, 'COMPLETED', result.receiver_adoption.error);
+  assert.equal(readCompletedAuthority(f).coordination_status, 'ACTIVE');
+  assert.equal(f.git(['ls-files', '--others', '--exclude-standard']).includes('receiver-state-adoption'), false);
+});
 function completedAdoptionFixture() {
   const f = fixture({ controlOnly: true, adoptionProjections: true });
   const result = recoverCommanderAuthority({ ...f, fault: point => { if (point === 'before-receiver-adoption') throw Error('defer adoption'); } });
@@ -884,6 +923,39 @@ for (const inventoryMismatch of ['rule', 'generation', 'platform', 'remote']) ch
   assert.throws(() => recoverCommanderAuthority(f), /HANDOFF_INVENTORY_MISMATCH/);
   assert(fs.readFileSync(file).equals(before)); assert.equal(readChain(f.sealDirectory).authority_intents.length, 0);
 });
+check('control-only preserves appended required-only work after remote-unknown material', () => {
+  const f = fixture({ controlOnly: true, historicalInventory: true, historicalRemoteUnknown: true, unknownRemote: true, appendOnly: true });
+  const file = path.join(f.sourceRoot, 'result.txt'), original = fs.readFileSync(file);
+  assert.deepEqual(f.previous.restrictions, ['REMOTE_UNOBSERVED']);
+  assert.equal(hash(Buffer.from('old required result\n')), f.previous.workspace.required_untracked.find(item => item.path_ref === 'result.txt').sha256);
+  assert.equal(verifyHandoffCandidate(f).status, 'BLOCKED');
+  const wrong = { ...f, confirmation: { ...f.confirmation, protocol_version: 4, scope: 'STOPPED_MATERIAL_TAKEOVER' } };
+  f.observation.fact_cutoff = f.observation.sealed_at = new Date().toISOString();
+  assert.throws(() => planAuthorityRecovery(wrong), /stopped material protected snapshot changed: result.txt/);
+  assert.equal(readChain(f.sealDirectory).authority_intents.length, 0);
+  planAuthorityRecovery(f);
+  fs.appendFileSync(file, 'second addition\n');
+  assert.throws(() => planAuthorityRecovery(f), /required current bytes mismatch/);
+  assert.equal(readChain(f.sealDirectory).authority_intents.length, 0);
+  const required = f.observation.workspace.required_untracked;
+  const current = fs.readFileSync(file);
+  assert(current.subarray(0, original.length).equals(original));
+  required.find(item => item.path_ref === 'result.txt').sha256 = hash(current);
+  Object.assign(f.observation.workspace, readGitWorkspaceBaseline(f.sourceRoot, required.map(item => item.path_ref)));
+  f.observation.fact_cutoff = f.observation.sealed_at = new Date().toISOString();
+  planAuthorityRecovery(f);
+  const result = recoverCommanderAuthority(f);
+  assert.equal(result.protocol, 'CONTROL_ONLY_V1');
+  assert.equal(result.receiver_adoption.status, 'COMPLETED');
+  assert.equal(result.business_resume_allowed, false);
+  assert(result.restrictions.includes('REMOTE_UNOBSERVED'));
+  assert(result.restrictions.includes('HISTORICAL_WORKSPACE_PRESERVATION_UNVERIFIED'));
+  assert(fs.readFileSync(file).equals(current));
+  const live = verifyChain(f.sealDirectory, f);
+  assert.equal(live.status, 'PASS', live.errors.join('; '));
+  assert.equal(live.latest.generation, 2);
+  assert.equal(live.latest.workspace.required_untracked.find(item => item.path_ref === 'result.txt').sha256, hash(current));
+});
 check('control-only transfers central authority without certifying old dirty preservation', () => {
   const f = fixture({ controlOnly: true });
   const product = fs.readFileSync(path.join(f.sourceRoot, 'product.txt')), required = fs.readFileSync(path.join(f.sourceRoot, 'result.txt'));
@@ -1506,7 +1578,7 @@ function progress(waiting) {
 if (process.argv.length === 2) {
   const names = selectedChecks.map(test => test.name);
   assert.equal(new Set(names).size, names.length, 'duplicate authority case');
-  assert.equal(names.length, 117, 'update the full-suite inventory when changing cases');
+  assert.equal(names.length, 120, 'update the full-suite inventory when changing cases');
   // These cases exercise real CLI deadlines. Run them without competing
   // worker processes, keeping their original per-command limits intact.
   const cliCases = [

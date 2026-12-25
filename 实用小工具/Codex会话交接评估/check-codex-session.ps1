@@ -847,6 +847,12 @@ function Get-RecordShape {
     try {
         $record = $Line | ConvertFrom-Json -ErrorAction Stop
         $topType = if ($record.type -is [string]) { $record.type } else { '' }
+        # ConvertFrom-Json can unwrap a single-element array into a fake event.
+        if ($topType -eq 'compacted' -and $Line -notmatch '^\s*\{') {
+            return [pscustomobject]@{
+                TopType = ''; PayloadType = ''; Timestamp = ''; TurnId = ''; Record = $null
+            }
+        }
         $payloadType = if ($record.payload.type -is [string]) { $record.payload.type } else { '' }
         $timestamp = if ($record.timestamp -is [string]) { $record.timestamp }
             elseif ($record.timestamp -is [datetime] -or $record.timestamp -is [datetimeoffset]) {
@@ -865,10 +871,13 @@ function Get-RecordShape {
         }
     }
     catch {
-        # Preserve the existing malformed-record policy in this narrow fix.
-        # Downstream token/user parsing still reports its existing parse warning.
         $head = $Line.Substring(0, [Math]::Min(4096, $Line.Length))
         $typeMatches = [regex]::Matches($head, '"type"\s*:\s*"([^"\\]+)"')
+        # A partial line cannot prove a compaction. Drop both type guesses so
+        # a nested token_count/user_message cannot suppress the parse warning.
+        if ($typeMatches.Count -gt 0 -and $typeMatches[0].Groups[1].Value -eq 'compacted') {
+            $typeMatches = @()
+        }
         return [pscustomobject]@{
             TopType = if ($typeMatches.Count -ge 1) { $typeMatches[0].Groups[1].Value } else { '' }
             PayloadType = if ($typeMatches.Count -ge 2) { $typeMatches[1].Groups[1].Value } else { '' }

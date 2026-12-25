@@ -3,7 +3,7 @@ module.exports=(async()=>{
 // Resolve the installed dependency before the supervisor removes NODE_PATH.
 process.env.SYNTHETIC_BROWSER_PLAYWRIGHT_ENTRY ||= require.resolve('playwright');
 const {enterSyntheticSuite}=await import('./SyntheticTestRuntime.mjs');
-await enterSyntheticSuite(require('node:url').pathToFileURL(__filename).href,{timeoutMs:180000});
+await enterSyntheticSuite(require('node:url').pathToFileURL(__filename).href,{timeoutMs:240000});
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{chromium}=require(process.env.SYNTHETIC_BROWSER_PLAYWRIGHT_ENTRY);
 const {requestJson,stopOwnedServer,finishCleanup}=require('./SessionDeskTestLifecycle.cjs');
 const root=path.resolve(__dirname,'../..'),moduleDir=process.argv[2]?path.resolve(process.argv[2]):path.join(root,'实用小工具/Codex会话交接评估/windows-local');
@@ -14,17 +14,191 @@ const out=fs.mkdtempSync(path.join(evidenceRoot,'run-'));
 const ps=path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),instance='test-'+Date.now(),data=path.join(moduleDir,'.local',instance),original=fs.readFileSync(path.join(moduleDir,'../check-codex-session.ps1'));
 const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0'),delay=ms=>new Promise(r=>setTimeout(r,ms)),checks=[],allowedBases=new Set();let server,base,token,browser,synthetic=true;
 const args=()=>['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(moduleDir,'Start-SessionDesk.ps1'),'-NoBrowser','-Instance',instance,...(synthetic?['-Synthetic']:[])];
-async function start(){server=cp.spawn(ps,args(),{windowsHide:true,stdio:'ignore',env:{...process.env,CODEX_HOME:path.join(data,'fixtures/.codex')}});for(let i=0;i<100;i++){const p=path.join(data,'connection.json');if(fs.existsSync(p)){const c=JSON.parse(fs.readFileSync(p));if(c.pid===server.pid){[base,token]=c.url.split('#');allowedBases.add(base);return;}}if(server.exitCode!==null)throw Error(fs.readFileSync(path.join(data,'startup-error.txt'),'utf8'));await delay(100);}throw Error('Start timeout');}
+async function start(guarded=false){server=cp.spawn(ps,guarded?[...args(),'-Supervise']:args(),{windowsHide:true,stdio:'ignore',env:{...process.env,CODEX_HOME:path.join(data,'fixtures/.codex')}});for(let i=0;i<100;i++){const p=path.join(data,'connection.json');if(fs.existsSync(p)){const c=JSON.parse(fs.readFileSync(p));if(c.pid===server.pid||(guarded&&c.mode==='isolated-synthetic'&&c.recovered===false)){[base,token]=c.url.split('#');allowedBases.add(base);return;}}if(server.exitCode!==null)throw Error(fs.readFileSync(path.join(data,'startup-error.txt'),'utf8'));await delay(100);}throw Error('Start timeout');}
 async function api(route,body,headers={}){return requestJson(base+route,{body,headers:{'X-SessionDesk':token,...headers}});}
 async function stop(shutdownAlreadyRequested=false){return stopOwnedServer(server,shutdownAlreadyRequested?async()=>{}:()=>api('api/shutdown',{}));}
+async function checkPageExit(page) {
+  const ready=p=>p.waitForFunction(()=>pageSocket?.readyState===1&&!loadingHistory,null,{timeout:7000});
+  const open=async()=>{const p=await page.context().newPage();await p.goto(base+'#'+token);await ready(p);return p;};
+  const exited=async()=>{
+    for(let i=0;i<120&&server.exitCode===null;i++)await delay(100);
+    assert.equal(server.exitCode,0,'Service did not exit cleanly');
+    assert.equal(fs.existsSync(path.join(data,'connection.json')),false);
+  };
+  // A browser can tear down its network stack without firing pagehide.
+  // Stop only the dedicated fixture browser, never an existing user session.
+  const abruptClose=async p=>{
+    await p.evaluate(()=>addEventListener('pagehide',e=>e.stopImmediatePropagation(),{capture:true}));
+    await browser.close();
+  };
+  await page.reload();await ready(page);
+  const other=await open();
+  await other.bringToFront();
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Page.setWebLifecycleState',{state:'frozen'});
+  await other.close();await delay(5900);
+  assert.equal((await api('api/health')).status,200);
+  await cdp.send('Page.setWebLifecycleState',{state:'active'});
+  await ready(page);
+  checks.push('reload, tab switch, frozen remaining page survives beyond grace');
+  await page.close();await delay(3900);
+  assert.equal((await api('api/health',undefined,{'X-Desk-Reopen':'1'})).status,200);
+  await delay(2000); // browser startup crosses the original five-second deadline
+  const again=await browser.newPage();
+  await again.goto(base+'#'+token);await ready(again);
+  await delay(5200);assert.equal(server.exitCode,null);
+  await abruptClose(again);await delay(6100);
+  assert.equal(server.exitCode,null,'Unexpected disconnect must allow recovery');
+  await stop();
+  browser=await chromium.launch({channel:'msedge',headless:true});
+  checks.push('late launcher reopen cancels exit, browser disconnect without pagehide enters recovery');
+  await start();
+  const tab=await browser.newPage();await tab.goto(base+'#'+token);await ready(tab);
+  const wrapper=path.join(data,'runtime/Invoke-IsolatedAnalyzer.ps1');
+  const prefix='param([string]$TaskId,[string]$ReportPath,[string]$Language,[string]$MetadataPath,[string]$CodexHome)\n';
+  fs.writeFileSync(wrapper,prefix+'Start-Sleep -Seconds 7\n[IO.File]::WriteAllText($ReportPath,"saved after close")\nWrite-Output "completed"');
+  const job=await api('api/query',{id:id(1),language:'zh-CN'});
+  assert.equal(job.data.state,'running');
+  await tab.close();
+  await delay(5700);assert.equal(server.exitCode,null);
+  await exited();await start();
+  const history=async()=>(await api('api/history?id='+id(1))).data.items;
+  const items=await history();
+  assert.ok(items.some(x=>x.run===job.data.run&&x.reportText==='saved after close'));
+  checks.push('last page closes during query, waits beyond grace, saves exact run across restart');
+  const last=await browser.newPage();await last.goto(base+'#'+token);await ready(last);
+  fs.writeFileSync(wrapper,prefix+'Start-Sleep -Seconds 1\nexit 1');
+  assert.equal((await api('api/query',{id:id(1),language:'zh-CN'})).data.state,'running');
+  await last.close();await exited();await start();
+  assert.deepEqual(await history(),items);
+  checks.push('failed query after close preserves prior history');
+
+  await stop();synthetic=true;await start(true);
+  const live=await browser.newPage();await live.goto(base+'#'+token);await ready(live);
+  const current=()=>JSON.parse(fs.readFileSync(path.join(data,'connection.json'),'utf8'));
+  const first=current();
+  await live.context().setOffline(true);
+  await live.evaluate(()=>pageSocket.close(4001,'isolated loss'));
+  await delay(7200);
+  assert.equal(server.exitCode,null);
+  await live.context().setOffline(false);await ready(live);
+  assert.equal(current().pid,first.pid);
+  assert.equal(await live.evaluate(async()=>(await api('/api/tasks')).tasks.length),20);
+  checks.push('open tab reconnects after transport loss longer than five seconds');
+
+  const runQuery=async()=>{
+    const {data:job}=await api('api/query',{id:id(1),language:'zh-CN'});
+    assert.equal(job.state,'running');
+    for(let i=0;i<150;i++){
+      const result=(await api('api/job?id='+id(1))).data;
+      if(result.state==='done'){assert.equal(result.run,job.run);return job.run;}
+      assert.equal(result.state,'running');await delay(100);
+    }
+    throw Error('Guarded query timeout');
+  };
+  const savedRun=await runQuery(),savedItems=await history();
+  assert.ok(savedItems.some(x=>x.run===savedRun));
+  // Delay only the analyzer copy of this isolated worker, after ownership is established.
+  const analyzer=path.join(data,'runtime/isolated-analyzer.ps1');
+  const wrapperText=fs.readFileSync(wrapper,'utf8');
+  assert.ok(fs.existsSync(analyzer)&&wrapperText.includes('$output = . $script'));
+  fs.writeFileSync(wrapper,wrapperText.replace('$output = . $script','Start-Sleep -Seconds 40\n    $output = . $script'));
+  assert.equal((await api('api/query',{id:id(1),language:'zh-CN'})).data.state,'running');
+  // Limit the fault injection to this synthetic launcher's direct worker.
+  assert.equal(first.mode,'isolated-synthetic');
+  assert.ok(Number.isSafeInteger(first.pid)&&first.pid>0&&server.exitCode===null);
+  const owner=cp.spawnSync(ps,['-NoProfile','-Command',
+    "$p=Get-CimInstance Win32_Process -Filter 'ProcessId="+first.pid+"';"+
+    "if($p.ParentProcessId -ne "+server.pid+" -or $p.Name -ne 'powershell.exe' -or !$p.CommandLine.Contains('-Managed -Instance "+instance+" -Synthetic -NoBrowser')){exit 1};"+
+    "$q=@(Get-CimInstance Win32_Process -Filter 'ParentProcessId="+first.pid+"' | Where-Object Name -eq powershell.exe);"+
+    "if($q.Count -ne 1 -or !$q[0].CommandLine.Contains('Invoke-IsolatedAnalyzer.ps1')){exit 2};"+
+    "$handle=Get-Process -Id $q[0].ProcessId;[void]$handle.Handle;"+
+    "Stop-Process -Id $p.ProcessId -ErrorAction Stop;if(!$handle.WaitForExit(6000)){exit 3}"],{windowsHide:true,timeout:10000});
+  assert.equal(owner.status,0);
+  for(let i=0;i<150&&!current().recovered;i++)await delay(100);
+  assert.ok(current().recovered&&current().pid!==first.pid&&current().url===first.url);
+  await ready(live);
+  assert.deepEqual(await history(),savedItems);
+  const freshRun=await runQuery();
+  assert.notEqual(freshRun,savedRun);
+  assert.ok((await history()).some(x=>x.run===freshRun));
+  assert.equal(await live.evaluate(async()=>(await api('/api/tasks')).tasks.length),20);
+  await live.close();await exited();
+  checks.push('worker loss stops old query, restores same tab and history, permits fresh query and clean exit');
+}
+async function checkListActions(page) {
+  for(const n of [18,1]) assert.equal((await api('api/tasks',{action:'add',id:id(n)})).status,200);
+  await page.waitForFunction(()=>tasks.length===3&&!metadataBusy);
+  const row=n=>page.locator('[data-id="'+id(n)+'"]');
+  const stale=path.join(data,'tasks.json.pending');
+  fs.mkdirSync(stale);
+  const saved=()=>JSON.parse(fs.readFileSync(path.join(data,'tasks.json'),'utf8')).tasks.map(t=>t.id);
+  const expectOrder=async ns=>{
+    const ids=ns.map(id);
+    await page.waitForFunction(ids=>!orderBusy&&JSON.stringify(tasks.map(t=>t.id))===JSON.stringify(ids),ids,{timeout:6000});
+    assert.deepEqual(saved(),ids);
+  };
+  // Hold the mouse down across a real background list response.
+  const up=row(18).locator('[data-move=up]');
+  await up.hover();
+  const poll=page.waitForResponse(r=>r.url().endsWith('/api/tasks')&&r.request().method()==='GET');
+  await page.mouse.down();
+  await poll;
+  await page.waitForFunction(()=>!metadataBusy);
+  await page.mouse.up();
+  await expectOrder([18,20,1]);
+  // Complete a different row's query while the down button is pressed.
+  await row(18).locator('[data-move=down]').hover();
+  await page.mouse.down();
+  await page.evaluate(taskId=>queryTask(taskId,true,false),id(1));
+  await page.waitForFunction(taskId=>!pending.has(taskId)&&jobs.get(taskId)?.state==='done',id(1));
+  await page.mouse.up();
+  await expectOrder([20,18,1]);
+  await row(1).locator('[data-top]').click();
+  await expectOrder([1,20,18]);
+  const snapshot=path.join(data,'snapshots',id(18)+'.json');
+  fs.writeFileSync(snapshot,'{"fixture":"keep until list is saved"}');
+  const listFile=path.join(data,'tasks.json');
+  const setReadOnly=flag=>assert.equal(cp.spawnSync('attrib.exe',[flag,listFile],{windowsHide:true}).status,0);
+  setReadOnly('+R');
+  try {
+    for (const button of [row(20).locator('[data-move=up]'),row(20).locator('[data-move=down]'),
+      row(20).locator('[data-top]'),row(18).getByText('删除',{exact:true})]) {
+      const response=page.waitForResponse(r=>r.url().endsWith('/api/tasks')&&r.request().method()==='POST');
+      await button.click();
+      assert.equal((await response).status(),400);
+      await page.waitForFunction(()=>!orderBusy&&document.querySelector('#notice.error'));
+      assert.match(await page.locator('#toast').textContent(),/清单未保存/);
+      await expectOrder([1,20,18]);
+    }
+    assert.equal(fs.readFileSync(snapshot,'utf8'),'{"fixture":"keep until list is saved"}');
+  } finally { setReadOnly('-R'); }
+  fs.mkdirSync(snapshot+'.pending');
+  await row(18).getByText('删除',{exact:true}).click();
+  await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('已恢复原清单'));
+  await expectOrder([1,20,18]);
+  fs.rmdirSync(snapshot+'.pending');
+  for(const n of [18,1]){
+    await row(n).getByText('删除',{exact:true}).click();
+    await expectOrder(n===18?[1,20]:[20]);
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(snapshot,'utf8')).items,[]);
+  assert.ok(fs.statSync(stale).isDirectory());
+  fs.rmdirSync(stale);
+  await page.reload();
+  await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('开发测试'));
+  await expectOrder([20]);
+  checks.push('click across polling, down, top, failed delete preserves history, successful delete persists');
+}
 function rename(name,project){const home=path.join(data,'fixtures/.codex');const rows=[1,2].map(n=>JSON.stringify({id:id(n),thread_name:n===1?name:'虚构会话 2'}));fs.writeFileSync(path.join(home,'session_index.jsonl'),rows.join('\n')+'\n');const p=path.join(home,'.codex-global-state.json');const s=JSON.parse(fs.readFileSync(p));s['local-projects']['fixture-project'].name=project;fs.writeFileSync(p,JSON.stringify(s));}
 return (async()=>{let result,primaryError;try{
 fs.mkdirSync(data,{recursive:true});const legacy=JSON.stringify({schema:1,tasks:[{id:id(20),name:'历史手填名称'}]});fs.writeFileSync(path.join(data,'tasks.json'),legacy);await start();checks.push('PowerShell 5.1 startup and schema migration');
 const backup=fs.readdirSync(data).find(x=>/^tasks.schema1.*\.bak$/.test(x));assert.equal(fs.readFileSync(path.join(data,backup),'utf8'),legacy);checks.push('exact pre-migration backup retained');
 assert.equal((await api('api/tasks',undefined,{'X-SessionDesk':'bad'})).status,403);assert.equal((await api('api/tasks',undefined,{Origin:'https://untrusted.invalid'})).status,403);checks.push('token and origin restrictions');
 const connectionBefore=fs.readFileSync(path.join(data,'connection.json'),'utf8');const duplicate=cp.spawnSync(ps,args(),{windowsHide:true,encoding:'utf8',timeout:10000});assert.equal(duplicate.status,0);assert.match(duplicate.stdout,/already running/);assert.equal(fs.readFileSync(path.join(data,'connection.json'),'utf8'),connectionBefore);assert.equal(server.exitCode,null);checks.push('single writer; repeated launch keeps existing service identity');
-browser=await chromium.launch({channel:'msedge',headless:true});const page=await browser.newPage();let external=0;const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(/^https?:/.test(r.url())&&![...allowedBases].some(b=>r.url().startsWith(b)))external++;});
+browser=await chromium.launch({channel:'msedge',headless:true});const context=await browser.newContext();const page=await context.newPage();let external=0;const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(/^https?:/.test(r.url())&&![...allowedBases].some(b=>r.url().startsWith(b)))external++;});
 await page.goto(base+'#'+token);await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('开发测试'));assert.equal(await page.locator('#form input').count(),1);assert.equal(await page.locator('#newTask').count(),0);checks.push('ID-only input without redundant reset button');
+await checkListActions(page);
 for(let n=1;n<20;n++){assert.equal((await api('api/tasks',{action:'add',id:id(n)})).status,200);}await page.waitForFunction(()=>document.querySelectorAll('.task').length===20);assert.equal((await api('api/tasks',{action:'add',id:id(1),name:'must not replace'})).status,400);assert.equal((await api('api/tasks',{action:'edit',id:id(1),name:'must not edit'})).status,400);checks.push('20 saved tasks; duplicates and manual metadata editing rejected');assert.equal(await page.locator('[data-query="'+id(3)+'"]').locator('..').getByText('查看结果',{exact:true}).isDisabled(),true);
 const listTools=await page.evaluate(()=>['sort','urgencySort','refresh'].map(id=>{const r=document.getElementById(id).getBoundingClientRect();return{x:r.x,y:r.y,right:r.right}}));for(let i=1;i<listTools.length;i++)assert.ok(listTools[i].y>listTools[i-1].y||listTools[i-1].right<=listTools[i].x);assert.equal(await page.evaluate(()=>active),null);
 await page.evaluate(()=>{window.__maxRefreshPending=0;window.__refreshMonitor=setInterval(()=>window.__maxRefreshPending=Math.max(window.__maxRefreshPending,pending.size),10);});await page.locator('#refresh').click();await page.waitForFunction(()=>refreshBusy);assert.equal(await page.locator('#sort').isDisabled(),true);assert.equal(await page.locator('#urgencySort').isDisabled(),true);assert.equal(await page.locator('#save').isDisabled(),true);assert.equal(await page.locator('[data-id="'+id(1)+'"] [data-query]').locator('..').getByText('查看结果',{exact:true}).isDisabled(),true);await page.waitForFunction(()=>!refreshBusy,{},{timeout:40000});const firstRefresh=await page.evaluate(()=>{clearInterval(window.__refreshMonitor);return{max:window.__maxRefreshPending,active,status:document.getElementById('status').textContent,selectedId:document.getElementById('selectedId').textContent,output:document.getElementById('output').textContent,notice:document.getElementById('notice').textContent};});assert.ok(firstRefresh.max>0&&firstRefresh.max<=2);assert.equal(firstRefresh.active,null);assert.equal(firstRefresh.selectedId,'');assert.equal(firstRefresh.status,'尚未查询');assert.match(firstRefresh.output,/先保存任务/);assert.equal(firstRefresh.notice,'刷新完成：成功 2 个，失败 18 个。');checks.push('side-by-side sort and refresh; empty selection preserved; refresh concurrency capped at two with context-changing controls disabled');
@@ -98,8 +272,15 @@ for(let score=0;score<=10;score++){assert.equal(scoreBands[score].on,score);asse
 const oldRatio=await page.evaluate(()=>{const row=document.createElement('div');appendScorebar(row,'recommended',null,{assessmentVersion:'context-observation-v2',contextPercent:65});return {bars:row.querySelectorAll('.scorebar').length,text:row.textContent};});assert.equal(oldRatio.bars,1);assert.match(oldRatio.text,/65% \(not a score\)/);
 checks.push('all eleven scores preserve three/eight colors; earlier percentage snapshot cannot become a score');
 
-await page.locator('#shutdown').hover();assert.equal(await page.locator('#exitTip').isVisible(),true);assert.match(await page.locator('#exitTip').textContent(),/not Codex conversations/);await page.locator('#search').hover();assert.equal(await page.locator('#exitTip').isVisible(),false);assert.equal(await page.locator('[data-i18n="closeHelp"]').count(),0);assert.equal(await page.locator('header #shutdown').count(),1);
-await page.locator('[data-lang="zh-CN"]').click();await page.waitForFunction(()=>document.documentElement.lang==='zh-CN');await page.locator('#shutdown').hover();assert.match(await page.locator('#exitTip').textContent(),/不会停止 Codex/);await page.locator('#search').hover();await page.locator('[data-lang="en-US"]').click();await page.waitForFunction(()=>document.documentElement.lang==='en-US');checks.push('bilingual top exit tooltip without redundant notice');
+const more=page.locator('#more summary');
+assert.equal(await more.textContent(),'More');
+assert.equal(await page.locator('#shutdown').isVisible(),false);
+assert.equal(await page.locator('#exitReminder').count(),0);
+await more.click();
+assert.match(await page.locator('#exitTip').innerText(),/not Codex conversations/);
+await page.keyboard.press('Escape');
+assert.equal(await page.locator('#exitTip').isVisible(),false);
+await page.locator('[data-lang="zh-CN"]').click();await page.waitForFunction(()=>document.documentElement.lang==='zh-CN');assert.equal(await more.textContent(),'更多');await more.click();assert.match(await page.locator('#exitTip').textContent(),/不会停止 Codex/);await page.locator('#search').hover();await page.locator('[data-lang="en-US"]').click();await page.waitForFunction(()=>document.documentElement.lang==='en-US');checks.push('bilingual manual exit under More without persistent reminder');
 const zh=await page.evaluate(()=>{for(const p of Object.values(messages))if(p.length!==2||p.some(x=>!x))throw Error('Translation missing');return JSON.stringify(Object.entries(messages).map(([k,v])=>[k,v[0]]));});assert.equal(fs.readFileSync(path.join(moduleDir,'desk.html'),'utf8').match(/I18N-SOURCE-SHA256: ([a-f0-9]{64})/)[1],crypto.createHash('sha256').update(zh).digest('hex'));checks.push('bilingual source fingerprint');
 const legacyRecommendationPath=path.join(data,'snapshots',id(1)+'.json');const legacyRecommendation=JSON.parse(fs.readFileSync(legacyRecommendationPath));for(const item of legacyRecommendation.items){delete item.level;delete item.score;delete item.contextPercent;delete item.assessmentVersion;}fs.writeFileSync(legacyRecommendationPath,JSON.stringify(legacyRecommendation));await stop();await start();assert.equal((await api('api/tasks')).data.tasks.length,20);assert.equal((await api('api/tasks')).data.language,'en-US');assert.deepEqual((await api('api/tasks')).data.tasks.map(t=>t.id),ordered);assert.deepEqual((await api('api/history?id='+id(2))).data.items,historical);assert.ok((await api('api/history?id='+id(1))).data.items.every(x=>x.level==='unknown'));await page.goto(base+'#'+token);await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('Development test'));assert.equal(await page.locator('[data-id="'+id(1)+'"] .handoff-badge').count(),0);assert.equal(await page.locator('[data-id="'+id(1)+'"] .required-badge').count(),0);assert.equal(await page.locator('[data-id="'+id(1)+'"] .score-note').textContent(),'No reliable score data');assert.equal(await page.locator('[data-id="'+id(2)+'"] .handoff-badge').count(),1);await page.locator('[data-query="'+id(2)+'"]').locator('..').getByText('View result',{exact:true}).click();await page.locator('#reportButton').click();assert.match(await page.locator('#report').textContent(),/Conversation name:/);assert.equal((await api('api/job?id='+id(2))).status,404);checks.push('service restart restores state; legacy snapshots without recommendation remain compatible and unmarked');
 const session2Path=path.join(data,'fixtures/.codex/sessions','fictional-'+id(2)+'.jsonl'),session2Original=fs.readFileSync(session2Path,'utf8'),session2Held=session2Path+'.held';fs.renameSync(session2Path,session2Held);await page.locator('[data-query="'+id(2)+'"]').click();await page.waitForFunction(()=>document.getElementById('status').textContent==='Query failed',{},{timeout:20000});assert.equal(await page.locator('[data-id="'+id(2)+'"] .handoff-badge').count(),1);fs.renameSync(session2Held,session2Path);fs.writeFileSync(session2Path,session2Original.split(/\r?\n/).filter(Boolean).filter(line=>JSON.parse(line).type!=='compacted').map(line=>{const r=JSON.parse(line);if(r.payload?.info?.last_token_usage)r.payload.info.last_token_usage.input_tokens=10+Math.floor(r.payload.info.total_token_usage.total_tokens/1000);return JSON.stringify(r);}).join('\n'));await page.locator('[data-query="'+id(2)+'"]').click();await page.waitForFunction(()=>document.getElementById('status').textContent==='Query complete',{},{timeout:20000});assert.equal((await api('api/job?id='+id(2))).data.level,'continue');assert.equal((await api('api/job?id='+id(2))).data.score,0);assert.equal(await page.locator('[data-id="'+id(2)+'"] .handoff-badge').count(),0);fs.writeFileSync(session2Path,session2Original);checks.push('failed manual refresh retains latest successful handoff marker; newer continue result clears it');
@@ -138,12 +319,12 @@ const bottoms=await page.evaluate(()=>[...document.querySelectorAll('.layout>sec
 const moveRow=page.locator(`.task[data-id="${id(3)}"]`);await moveRow.locator('[data-move="up"]').click();await page.waitForFunction(id=>document.querySelector('.task.selected')?.dataset.id===id,id(3));assert.equal(await page.locator('#selectedId').textContent(),id(3));await moveRow.locator('[data-move="down"]').click();await page.waitForFunction(()=>!orderBusy);assert.equal(await page.locator('.task.selected').getAttribute('data-id'),id(3));await page.waitForTimeout(3200);assert.equal(await page.locator('.task.selected').getAttribute('data-id'),id(3));await page.locator(`[data-query="${id(1)}"]`).locator('..').getByText('View result',{exact:true}).click();checks.push('moved task stays selected across repeated moves and metadata polling');
 await page.setViewportSize({width:390,height:844});await page.evaluate(()=>scrollTo(0,0));assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:path.join(out,'dev10-narrow.png'),fullPage:true});checks.push('narrow viewport without horizontal overflow');
 assert.ok(fs.readFileSync(path.join(moduleDir,'../check-codex-session.ps1')).equals(original));assert.deepEqual(errors,[]);assert.equal(external,0);checks.push('original unchanged, zero page errors, zero external requests');
-await page.locator('#shutdown').click();await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('Tool exited'));await stop(true);assert.equal(server.exitCode,0);assert.match(await page.locator('#notice').textContent(),/You can now close this page/);assert.equal(await page.locator('#notice').getAttribute('class'),'exit-notice');assert.equal(await page.evaluate(()=>scrollY),0);await page.screenshot({path:path.join(out,'dev7-exit.png'),fullPage:false});checks.push('UI shutdown stops service and prominently permits closing page');await start();assert.equal((await api('api/history?id='+id(1))).data.items.length,1);await page.goto(base+'#'+token);await page.waitForFunction(()=>document.getElementById('notice').textContent.length>0);assert.match(await page.locator('#time').textContent(),/historical snapshot/);checks.push('UI exit then relaunch restores last successful result');
+await more.click();await page.locator('#shutdown').click();await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('Tool exited'));await stop(true);assert.equal(server.exitCode,0);assert.match(await page.locator('#notice').textContent(),/You can now close this page/);assert.equal(await page.locator('#notice').getAttribute('class'),'exit-notice');assert.equal(await page.evaluate(()=>scrollY),0);await page.screenshot({path:path.join(out,'dev7-exit.png'),fullPage:false});checks.push('UI shutdown stops service and prominently permits closing page');await start();assert.equal((await api('api/history?id='+id(1))).data.items.length,1);await page.goto(base+'#'+token);await page.waitForFunction(()=>document.getElementById('notice').textContent.length>0);assert.match(await page.locator('#time').textContent(),/historical snapshot/);checks.push('UI exit then relaunch restores last successful result');
 const blockedWrite=path.join(data,'snapshots',id(1)+'.json.pending');fs.mkdirSync(blockedWrite);await page.evaluate(()=>queryTask('00000000-0000-0000-0000-000000000001',true));await page.waitForFunction(()=>document.getElementById('status').textContent==='Query complete');assert.equal((await api('api/job?id='+id(1))).data.historySaved,false);assert.match(await page.locator('#time').textContent(),/saving history failed/);fs.rmdirSync(blockedWrite);checks.push('snapshot write failure is visible and does not claim durable success');
 // Only the isolated test runtime is replaced with a deliberately slow query.
 const beforeInterrupted=(await api('api/history?id='+id(1))).data.items;fs.writeFileSync(path.join(data,'runtime/Invoke-IsolatedAnalyzer.ps1'),"[CmdletBinding()]\nparam([string]$TaskId,[string]$ReportPath,[string]$Language,[string]$MetadataPath,[string]$CodexHome)\nStart-Sleep -Seconds 20");await page.locator('[data-query="'+id(1)+'"]').click();await page.waitForFunction(()=>pending.has('00000000-0000-0000-0000-000000000001'));
 const childList=cp.spawnSync(ps,['-NoProfile','-NonInteractive','-Command',"@(Get-CimInstance Win32_Process -Filter 'ParentProcessId = "+server.pid+"' | Select-Object -ExpandProperty ProcessId) | ConvertTo-Json -Compress"],{windowsHide:true,encoding:'utf8'});assert.equal(childList.status,0);const childIds=[JSON.parse(childList.stdout)].flat();assert.ok(childIds.length>0);
-await page.locator('#shutdown').click();await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('Tool exited'));await stop(true);assert.equal(server.exitCode,0);assert.equal(server.signalCode,null);for(const childId of childIds){assert.throws(()=>process.kill(childId,0));}checks.push('exit during slow synthetic query stops only owned query children');await start();assert.deepEqual((await api('api/history?id='+id(1))).data.items,beforeInterrupted);checks.push('interrupted refresh preserves previous successful history across exit');
+await more.click();await page.locator('#shutdown').click();await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('Tool exited'));await stop(true);assert.equal(server.exitCode,0);assert.equal(server.signalCode,null);for(const childId of childIds){assert.throws(()=>process.kill(childId,0));}checks.push('exit during slow synthetic query stops only owned query children');await start();assert.deepEqual((await api('api/history?id='+id(1))).data.items,beforeInterrupted);checks.push('interrupted refresh preserves previous successful history across exit');
 const roleHome=path.join(data,'fixtures/.codex'),roleStatePath=path.join(roleHome,'.codex-global-state.json');const roleState=JSON.parse(fs.readFileSync(roleStatePath));roleState['local-projects'].second={id:'second',name:'项目 B'};for(const n of [3,4,5,6])roleState['thread-project-assignments'][id(n)]={projectKind:'local',projectId:'second'};fs.writeFileSync(roleStatePath,JSON.stringify(roleState));fs.appendFileSync(path.join(roleHome,'session_index.jsonl'),'\n'+[[3,'普通 A'],[4,'【虚构协调】专项审查者1号'],[5,'【虚构协调】专项执行者1号'],[6,'总指挥1号']].map(([n,name])=>JSON.stringify({id:id(n),thread_name:name})).join('\n')+'\n');await api('api/tasks');const roleOrder=(await api('api/tasks',{action:'group'})).data.tasks;assert.deepEqual(roleOrder.filter(t=>t.project==='项目 B').map(t=>t.id),[6,3,4,5].map(id));await stop();await start();assert.deepEqual((await api('api/tasks')).data.tasks.map(t=>t.id),roleOrder.map(t=>t.id));checks.push('project commander and specialist pairing through API persist across service restart');
 // Only synthetic saved results are used for urgency, including stale and invalid scores.
 const beforeUrgency=(await api('api/tasks')).data.tasks.map(t=>t.id);
@@ -155,6 +336,7 @@ const expectedUrgency=[...beforeUrgency.filter(eligible).sort((a,b)=>urgencyScor
 const urgencyResponse=await api('api/tasks',{action:'urgency',scores:{[id(11)]:10}});assert.equal(urgencyResponse.status,200,JSON.stringify(urgencyResponse.data));assert.deepEqual(urgencyResponse.data.tasks.map(t=>t.id),expectedUrgency);assert.deepEqual((await api('api/tasks',{action:'urgency'})).data.tasks.map(t=>t.id),expectedUrgency);checks.push('urgency three-plus descending, stable ties and remainder, unknown invalid old and stale excluded, client scores ignored, idempotent');
 await stop();await start();assert.deepEqual((await api('api/tasks')).data.tasks.map(t=>t.id),expectedUrgency);await page.goto(base+'#'+token);await page.waitForFunction(()=>tasks.length===20&&recommendations.size===20);assert.equal(await page.locator('#sort').textContent(),'Sort by project');assert.equal(await page.locator('#urgencySort').textContent(),'Sort by handoff urgency');await page.locator('#search').fill('项目 B');await page.locator('#urgencySort').click();await page.waitForFunction(()=>!orderBusy);await page.locator('#search').fill('');assert.deepEqual((await api('api/tasks')).data.tasks.map(t=>t.id),expectedUrgency);assert.equal(await page.evaluate(()=>pending.size),0);await page.locator('#sort').click();await page.waitForFunction(()=>!orderBusy);const regrouped=(await api('api/tasks')).data.tasks.map(t=>t.id);assert.deepEqual((await api('api/tasks',{action:'group'})).data.tasks.map(t=>t.id),regrouped);await page.locator('[data-lang="zh-CN"]').click();await page.waitForFunction(()=>document.documentElement.lang==='zh-CN');assert.equal(await page.locator('#sort').textContent(),'按项目排序');assert.equal(await page.locator('#urgencySort').textContent(),'按交接紧急度排序');await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));checks.push('both bilingual buttons, filtered full-list sorting, independent project order and restart persistence');
 
+await checkPageExit(page);
 const contextProbe=cp.spawnSync(ps,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'.github/scripts/Test-SessionContextObservation.ps1')],{windowsHide:true,encoding:'utf8',timeout:20000});assert.equal(contextProbe.status,0,contextProbe.stderr);assert.match(contextProbe.stdout,/Context observation regression: PASS/);checks.push('context observation and boundary regression through analyzer functions');
 result={count:checks.length,checks,errors,external,browser:browser.version(),mode:'synthetic-only-regression'};
 }catch(error){

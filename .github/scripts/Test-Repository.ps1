@@ -1428,7 +1428,7 @@ function Test-TroubleshootingIndex {
         }
     }
     # Keep the original IDs even if both indexes and a record disappear together.
-    $requiredIds = @(1..18 | ForEach-Object { 'TRB-{0:D3}' -f $_ })
+    $requiredIds = @(1..24 | ForEach-Object { 'TRB-{0:D3}' -f $_ })
     foreach ($path in $Paths) {
         if ($path -cmatch '(TRB-\d{3})-.*\.md$') { $requiredIds += $Matches[1] }
     }
@@ -1439,6 +1439,7 @@ function Test-TroubleshootingIndex {
 }
 
 function Test-TroubleshootingKnowledgeBase {
+    param([switch]$DocumentsOnly)
     $root = Join-Path $repoRoot '故障排查与解决经验'
     $tracked = @(Get-CheckFiles -Pattern '故障排查与解决经验/*')
     $paths = @($tracked | ForEach-Object { $_.Substring('故障排查与解决经验/'.Length) })
@@ -1472,6 +1473,7 @@ function Test-TroubleshootingKnowledgeBase {
         }
     }
 
+    if ($DocumentsOnly) { return }
     $migration = Join-Path $root '02-登录、账号和模型问题/TRB-005-转移旧对话后报错/旧对话转移工具研究-只能用假数据测试/install_bulk_codex_migration.mjs'
     $migrationRoot = Split-Path -Parent $migration
     foreach ($syntheticTest in @(
@@ -1557,6 +1559,17 @@ function Test-FullRepositoryPreflight {
     }
 }
 
+function Test-SessionDeskCore {
+    & (Join-Path $PSScriptRoot 'Test-SessionRecordShape.ps1')
+    & (Join-Path $PSScriptRoot 'Test-SessionDeskQueryLifecycle.ps1')
+    if ($LASTEXITCODE -ne 0) { throw '会话查询退出与清理回归失败。' }
+    & (Join-Path $PSScriptRoot 'Test-SessionDeskOrder.ps1')
+    & (Join-Path $PSScriptRoot 'Test-SessionScoreAvailability.ps1')
+    & (Join-Path $PSScriptRoot 'Test-SessionContextObservation.ps1')
+    & node (Join-Path $PSScriptRoot 'Test-SessionDeskLifecycle.cjs')
+    if ($LASTEXITCODE -ne 0) { throw '会话工具测试请求与收尾时限回归失败。' }
+}
+
 function Get-FullValidationSnapshot {
     Assert-RepositoryGitEnvironment
     $value = & node (Join-Path $repositoryScriptRoot 'Inspect-RepositoryValidationScope.mjs') --snapshot @additionalCheckFiles
@@ -1568,20 +1581,21 @@ function Get-FullValidationSnapshot {
 
 $validationSelection = @{ profile = 'Full'; reason = 'Explicit/default full validation' }
 $selectionArgs = @((Join-Path $PSScriptRoot 'Inspect-RepositoryValidationScope.mjs'))
-if ($AdditionalPaths.Count) { $selectionArgs += '--additional-files' }
+foreach ($file in $additionalCheckFiles) { $selectionArgs += "--extra=$file" }
 if ($ContractReviewSha256) { $selectionArgs += "--review=$ContractReviewSha256" }
 $selectionText = & node @selectionArgs
 if ($LASTEXITCODE -ne 0) { throw '无法判定验证范围；未执行验收。' }
 $observedSelection = $selectionText | ConvertFrom-Json
 if ($observedSelection.profile -eq 'Blocked') { throw $observedSelection.reason }
-if ($Mode -eq 'Auto' -and -not $IncludeBrowserTests -and -not $PreflightOnly) {
+if ($Mode -eq 'Auto' -and -not $PreflightOnly -and
+    (!$IncludeBrowserTests -or $observedSelection.profile -eq 'SessionDesk' -or $observedSelection.review_profile -eq 'SessionDesk')) {
     $validationSelection = $observedSelection
 }
-if ($ContractReviewSha256 -and ($validationSelection.profile -ne 'Contracts' -or
+if ($ContractReviewSha256 -and ($validationSelection.profile -notin @('Contracts','SessionDesk') -or
     $validationSelection.candidate_sha256 -cne $ContractReviewSha256 -or !$validationSelection.review_paths.Count)) {
     throw '复核摘要与当前待验范围不符，请重新核对差额。'
 }
-if ($validationSelection.profile -notin @('Navigation','Contracts','Full','NoTrackedChanges')) { throw '无法识别检查范围，未开始验证。' }
+if ($validationSelection.profile -notin @('Navigation','Contracts','SessionDesk','Full','NoTrackedChanges')) { throw '无法识别检查范围，未开始验证。' }
 if ($PlanOnly) {
     $validationSelection | Add-Member -NotePropertyName dedicated_full_test_required -NotePropertyValue ($validationSelection.profile -eq 'Full') -PassThru |
         ConvertTo-Json -Depth 5
@@ -1594,15 +1608,18 @@ if ($validationSelection.profile -eq 'Full' -and !$PreflightOnly -and !$Dedicate
     throw 'FULL_TEST_PENDING  尚未开始全面测试。用 -Mode Auto -PlanOnly 查看范围。请先安排单独测试，确认当前没有重要或紧急任务并获准后再加 -DedicatedFullTest。'
 }
 # Fail before expensive suites when the requested browser dependency is absent.
-if ($IncludeBrowserTests) { Test-SessionDeskBrowserRegressions -PreflightOnly }
+$deskOnly = $validationSelection.profile -eq 'SessionDesk'
+if ($IncludeBrowserTests -or $deskOnly) { Test-SessionDeskBrowserRegressions -PreflightOnly }
 Write-Host ("Validation profile: {0}; {1}" -f $validationSelection.profile, $validationSelection.reason)
-if ($validationSelection.profile -in @('Navigation','Contracts')) {
+if ($validationSelection.profile -in @('Navigation','Contracts','SessionDesk')) {
+    if ($deskOnly) { $deskSnapshot = Get-FullValidationSnapshot }
     Test-RepositoryPathPortability
     Test-MarkdownFiles
     Test-BilingualReadmes
     Test-PowerShellFiles
     Test-CommanderRuleVersion
-    if ($validationSelection.profile -eq 'Contracts') {
+    if ($validationSelection.troubleshooting) { Test-TroubleshootingKnowledgeBase -DocumentsOnly }
+    if ($validationSelection.profile -in @('Contracts','SessionDesk')) {
         Test-CommanderDurableWorkflowContract
         Test-CommanderBoundedExecutionCases
         Test-CommanderIndependentReviewRoutingCases
@@ -1626,13 +1643,22 @@ if ($validationSelection.profile -in @('Navigation','Contracts')) {
     if ($LASTEXITCODE -ne 0) { throw '当前规则清单摘要检查失败。' }
     $snapshot = $capture | ConvertFrom-Json
     if ($snapshot.result -ne 'PASS') { throw '当前规则清单未通过。' }
+    if ($deskOnly) {
+        # Use the same safe fixture checks, startup and regression suites as Full.
+        Test-FullRepositoryPreflight
+        Test-SessionDeskCore
+        Test-SessionDeskBrowserRegressions
+        if ((Get-FullValidationSnapshot) -cne $deskSnapshot) { throw '专项验收期间输入改变，本次结果失效。' }
+    }
     $finalText = & node @selectionArgs
     if ($LASTEXITCODE -ne 0) { throw '候选最终回读失败。' }
     $finalSelection = $finalText | ConvertFrom-Json
     if ($finalSelection.profile -ne $validationSelection.profile -or $finalSelection.candidate_sha256 -ne $validationSelection.candidate_sha256) {
         throw '验收期间候选改变；本次结果失效，重新判定范围后运行。'
     }
-    if ($validationSelection.profile -eq 'Contracts') {
+    if ($deskOnly) {
+        Write-Host 'Repository quality checks: PASS (SessionDesk, browser and contracts; not full validation)'
+    } elseif ($validationSelection.profile -eq 'Contracts') {
         Write-Host 'Repository quality checks: PASS (contracts only; no long handoff suites, tool builds or browser tests; CI still requires Full)'
     } else {
         Write-Host 'Repository quality checks: PASS (navigation scope only; not full validation or publish authorization)'
@@ -1660,12 +1686,7 @@ Test-PowerShellFiles
 if ($LASTEXITCODE -ne 0) { throw '仓库验证范围选择与失败回退检查失败。' }
 & node (Join-Path $PSScriptRoot 'Test-SyntheticTestRuntime.mjs')
 if ($LASTEXITCODE -ne 0) { throw '合成测试隔离、等待时限和路径反例失败。' }
-& (Join-Path $PSScriptRoot 'Test-SessionRecordShape.ps1')
-& (Join-Path $PSScriptRoot 'Test-SessionDeskQueryLifecycle.ps1')
-if ($LASTEXITCODE -ne 0) { throw '会话查询退出与清理回归失败。' }
-& (Join-Path $PSScriptRoot 'Test-SessionDeskOrder.ps1')
-& (Join-Path $PSScriptRoot 'Test-SessionScoreAvailability.ps1')
-& (Join-Path $PSScriptRoot 'Test-SessionContextObservation.ps1')
+Test-SessionDeskCore
 & node (Join-Path $PSScriptRoot 'Test-TaskContinuationGuard.mjs')
 if ($LASTEXITCODE -ne 0) { throw '任务续执行守卫回归失败。' }
 # Test-WorkflowRefreshContract.mjs runs Test-SyncScenarios.mjs once below.
@@ -1675,8 +1696,6 @@ if ($LASTEXITCODE -ne 0) { throw '完整索引、工作树和链接边界回归�
 if ($LASTEXITCODE -ne 0) { throw '远端探测时限和失败关闭回归失败。' }
 & node (Join-Path $PSScriptRoot 'Test-HandoffAuthenticatedRef.mjs')
 if ($LASTEXITCODE -ne 0) { throw '受控认证查询、凭据管道和禁止跳转回归失败。' }
-& node (Join-Path $PSScriptRoot 'Test-SessionDeskLifecycle.cjs')
-if ($LASTEXITCODE -ne 0) { throw '会话工具测试请求与收尾时限回归失败。' }
 & node (Join-Path $PSScriptRoot 'Test-PipelineStepDeck.mjs')
 if ($LASTEXITCODE -ne 0) { throw '页面生成防覆盖与产物身份回归失败。' }
 Test-CommanderRuleVersion

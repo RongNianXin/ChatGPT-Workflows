@@ -110,6 +110,14 @@ export function checkScenarioBoundaries(manual) {
   const errors = [], catalog = scenarioCatalog(manual), lines = manual.split(/\r?\n/);
   const blocks = [...manual.matchAll(/^\x60{3}text\r?\n([\s\S]*?)\r?\n\x60{3}\r?$/gm)];
   if (blocks.length !== 55) errors.push('check copy-block inventory');
+  // Count the complete path from a numbered heading to its first copy box,
+  // including collapsed notes, copy label and recipient. Long help goes below.
+  for (const part of manual.split(/^#{2,4} /m)) {
+    const [title, ...rest] = part.split(/\r?\n/);
+    if (!/^场景 (?:Gen)?[0-9]/.test(title)) continue;
+    const [lead, body] = rest.join('\n').split(/^\x60{3}text$/m);
+    if (body && [...lead.trim()].length > 200) errors.push('long introduction: '+title);
+  }
   for (const block of blocks) {
     const before = manual.slice(0, block.index).trimEnd().split(/\r?\n/).filter(s => s.trim());
     const label = before.at(-2) || '';
@@ -160,6 +168,7 @@ export function checkScenarioBoundaries(manual) {
 function testScenarioBoundaries(manual) {
   assert.deepEqual(checkScenarioBoundaries(manual), []);
   const mutations = [
+    ['### 场景 1C：旧总指挥准备移交身份','### 场景 1C：旧总指挥准备移交身份\n'+ '重复说明'.repeat(51),'long introduction: 场景 1C：旧总指挥准备移交身份'],
     ['正在接收本次正式交接的新总指挥窗口。','准备移交工作的旧总指挥窗口。','new recipient'],
     ['当前工作项的执行AI窗口。','本工作项独立审查AI窗口。','feedback recipient'],
     ['其余情况不生成','其余情况仍生成','handoff stop'],

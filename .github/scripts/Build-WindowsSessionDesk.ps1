@@ -12,6 +12,8 @@ $stopped=0
 foreach($process in @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'")){
     if($process.CommandLine -notmatch '(?i)-File\s+"([^"]+\\Start-SessionDesk\.ps1)"'){continue}
     $entry=[IO.Path]::GetFullPath($Matches[1])
+    # The launcher owns no listener. The managed worker is checked below.
+    if ($process.CommandLine -match '(?i)\s-Supervise(?:\s|$)') { continue }
     if($entry -ne (Join-Path $module 'Start-SessionDesk.ps1') -and -not $entry.StartsWith($releases+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){continue}
     $instance='main'
     if($process.CommandLine -match '(?i)-Instance\s+"?([a-zA-Z0-9-]{1,40})"?'){$instance=$Matches[1]}
@@ -40,7 +42,7 @@ $help=@'
 本版本可以查询本机真实会话。只填任务 ID，保存后点击“查询/刷新”。
 名称与项目取自 Codex 本地记录；Codex 保存改名后，页面约 3 秒核对一次。
 源会话只读，报告仅保存在本地；报告可能含会话原文，不要直接公开。
-仅关闭网页不会关闭后台服务。不再使用时点击“退出工具”；下次启动可恢复任务与已保存的查询结果，历史结果保留原查询时间。
+用完直接关页。最后一页正常关闭约 5 秒后自动退出。意外断线留 90 秒重连。已开始的查询会先完成并保存。紧急取消请选“更多 → 退出工具”。
 保留旧清单：退出旧服务后，将旧 .local 复制到新包 windows-local/.local；不要覆盖已有新清单。
 如提示文件占用，在旧网页点击“退出工具”。不要结束全部 PowerShell 进程。
 启动失败时请提供错误文字，不发送真实日志。详细说明见 windows-local/README.md。
@@ -49,7 +51,7 @@ Extract to a short path and double-click Start-SessionDesk.cmd. Do not open HTML
 This version queries real local sessions. Enter a task ID, save, then click Query / Refresh.
 Names and projects come from Codex local records, checked about every 3 seconds after Codex saves a rename.
 Source sessions are read-only. Local reports may contain conversation text; do not publish them without review.
-Closing the page does not stop the background service. Click Exit tool when finished; relaunching restores tasks and saved query results with their original query times.
+Close the page when done. The service exits about five seconds after the last page closes normally, letting active queries finish and save first. Unexpected disconnects get 90 seconds to reconnect. To cancel immediately, choose More → Exit tool.
 To retain tasks, stop the old service and copy its .local folder to windows-local/.local in the new package. Do not overwrite an existing new list.
 If files are locked, click Exit tool in the old page. Never stop all PowerShell processes.
 Share startup error text, not real logs. See windows-local/README.en.md.

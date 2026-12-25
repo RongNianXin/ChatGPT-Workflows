@@ -45,15 +45,25 @@ try {
         if($mode -eq 'no-exit'){Assert-Check ($p.Waits.Count -eq 1 -and $p.Waits[0] -eq 5000) 'Wait was not bounded'}
         $checks.Add("failed-stop-$mode")
     }
-    $idle=$ast.Find({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.StartsWith('if (-not $waiting.AsyncWaitHandle.WaitOne(250))')},$true)
-    if(-not $idle){throw 'Missing actual idle polling branch'}
-    $handle=[pscustomobject]@{}
-    $handle | Add-Member ScriptMethod WaitOne {param($Milliseconds) return $false}
-    $waiting=@{AsyncWaitHandle=$handle}
+    $tick=$ast.Find({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.StartsWith('if ($now -ge $nextTick)')},$true)
+    if(-not $tick){throw 'Missing periodic lifecycle check'}
+    $nextTick=0;$exitAfter=1;$lostPages=@{};$pageTickets=@{};$pageSockets=@{}
+    Invoke-Expression ($ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Update-DeskPages'},$true)).Extent.Text
     $p=New-FakeProcess $false 'no-exit';$job=New-Job $p $true;$jobs=@{test=$job}
-    & ([scriptblock]::Create('for($once=0;$once -lt 2;$once++){' + $idle.Extent.Text + '}'))
+    $ticks=& ([scriptblock]::Create('foreach($now in 2,3,137,138){' + $tick.Extent.Text + ';$now}'))
+    Assert-Check (($ticks -join ',') -eq '2,3') 'Orphaned service did not reach bounded cleanup'
     Assert-Check ($job.state -eq 'running' -and $job.error -and $p.KillCalls -eq 1 -and -not $p.Disposed) 'Idle polling exited or repeatedly retried a failed stop'
     $checks.Add('idle-loop-preserves-service-and-bounds-retries')
+    $lostPages=@{one=91;two=92};$listenerResumed=$true
+    Update-DeskPages 500
+    Assert-Check ($lostPages.Count -eq 2 -and $lostPages.one -eq 590) 'Sleep consumed reconnect time'
+    $listenerResumed=$false
+    Update-DeskPages 591
+    Assert-Check ($lostPages.Count -eq 0) 'Unexpected disconnect kept an orphan indefinitely'
+    $lostPages=@{one=90}
+    $ticks=& ([scriptblock]::Create('foreach($now in 2,10,50,95,137,138){' + $tick.Extent.Text + ';$now}'))
+    Assert-Check (($ticks -join ',') -eq '2,10,50,95') 'Blocking cleanup extended page lifetime'
+    $checks.Add('resume-restores-grace-then-orphan-expires')
     $p=New-FakeProcess $false;$job=New-Job $p $true;Update-Job $job|Out-Null
     Assert-Check ($job.state -eq 'failed' -and $job.timedOut -and $p.Disposed) 'Timed-out query was accepted'
     $checks.Add('timeout-stop-confirmed')

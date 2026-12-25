@@ -76,11 +76,20 @@ function gitStatus(root, args) {
   return spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
 }
 
-function assertIgnoredPrivateDirectory(root, directory) {
+function ignoredAdoptionFiles(root, directory, loading = path.join(directory, 'loading-record.json')) {
+  // A trailing slash can match an empty ignore pattern even though files
+  // underneath are visible. Ask Git about every actual filename in one call.
+  const files = [lockPath(directory), journalPath(directory), loading]
+    .map(file => path.relative(root, file).replaceAll('\\', '/'));
+  const result = spawnSync('git', ['-C', root, 'check-ignore', '--no-index', '-z', '--stdin'],
+    { input: files.join('\0') + '\0', encoding: 'utf8' });
+  return result.status === 0 && result.stdout === files.join('\0') + '\0';
+}
+function assertIgnoredPrivateDirectory(root, directory, loading) {
   const relative = path.relative(path.resolve(root), path.resolve(directory)).replaceAll('\\', '/');
   assert(relative && inside(root, directory), 'adoption directory must stay inside source root');
   const ignored = gitStatus(root, ['check-ignore', '--quiet', '--no-index', '--', `${relative}/`]);
-  assert(ignored.status === 0, 'adoption directory must be ignored by the source repository');
+  assert(ignored.status === 0 && ignoredAdoptionFiles(root, directory, loading), 'adoption directory and files must be ignored by the source repository');
   const tracked = gitStatus(root, ['ls-files', '--', relative]);
   assert(tracked.status === 0 && !tracked.stdout.trim(), 'adoption directory must remain untracked');
 }
@@ -155,11 +164,18 @@ function targetConfig(options) {
 export function deriveReceiverAdoption(options, latest, controlPlan = []) {
   const sourceRoot = fs.realpathSync(options.sourceRoot);
   const configuredRoot = options.receiverStateRoot
-    || (options.receiverConfigPath ? path.dirname(path.resolve(options.receiverConfigPath)) : path.join(sourceRoot, '.codex-private', 'receiver-state-adoption'));
+    || (options.receiverConfigPath && path.dirname(path.resolve(options.receiverConfigPath)));
   // A new event never reuses the preceding receiver's committed journal.
   const attempt = controlPlan.length ? null : readAdoptionAttempt(latest, options);
-  const directory = attempt ? physicalTarget(sourceRoot, attempt.active_directory)
-    : path.resolve(configuredRoot, `event-${latest.seal_digest}`);
+  const event = `event-${latest.seal_digest}`;
+  let directory = attempt ? physicalTarget(sourceRoot, attempt.active_directory)
+    : path.resolve(configuredRoot || path.join(sourceRoot, '.codex-private', 'receiver-state-adoption'), event);
+  // Respect explicit paths and existing journals. For a fresh implicit target
+  // prefer a private sibling of the local index over a Git-visible default.
+  if (!attempt && !configuredRoot && !fs.existsSync(journalPath(directory)) && !ignoredAdoptionFiles(sourceRoot, directory)) {
+    const parent = path.dirname(controlPaths(latest, options).index);
+    if (inside(sourceRoot, parent)) directory = path.join(parent, 'receiver-state-adoption', event);
+  }
   assert(inside(sourceRoot, directory), 'receiver adoption directory must stay inside source root');
   const directoryRef = path.relative(sourceRoot, directory).replaceAll('\\', '/');
   assert(safeRef(directoryRef), 'receiver adoption directory must be a safe relative path');
@@ -473,13 +489,16 @@ function targetPlan(latest, options, config, record, controlPlan = []) {
 
 // Validate the future receiver projection without creating adoption state.
 export function preflightReceiverAdoption(options, completed, controlPlan) {
+  // The attempt registry lives next to the index, outside the event directory.
+  // Probe the preview name here and recheck the final digest during adoption.
+  attemptFile(completed, options);
   const adoption = options.adoption || deriveReceiverAdoption(options, completed, controlPlan);
   const effective = { ...options, adoption };
   const config = targetConfig(effective);
   const names = adoption.assert_sources ?? defaultAssertionSources(completed);
   assert(Array.isArray(names) && names.every(name => completed.sources?.[name]), 'missing adoption assertion source');
   const directory = physicalTarget(options.sourceRoot, adoption.directory);
-  assertIgnoredPrivateDirectory(options.sourceRoot, directory);
+  assertIgnoredPrivateDirectory(options.sourceRoot, directory, physicalTarget(options.sourceRoot, config.loading.path_ref));
   const record = { generation: completed.generation, writer_id: completed.writer_id,
     platform_task_id: options.recipient.platformTaskId, event_id: completed.event_id,
     rule_baseline: completed.rule_baseline, adopted_at: new Date().toISOString(),
@@ -725,7 +744,7 @@ export function readCommittedReceiverAdoption(options) {
   const sourceRoot = fs.realpathSync(options.sourceRoot);
   options = { ...options, sourceRoot };
   const directory = physicalTarget(sourceRoot, config.adoption.directory);
-  assertIgnoredPrivateDirectory(sourceRoot, directory);
+  assertIgnoredPrivateDirectory(sourceRoot, directory, physicalTarget(sourceRoot, config.loading.path_ref));
   const journalFile = journalPath(directory);
   const journal = readJournal(journalFile);
   assert(journal, 'POST_COMMIT_READBACK_BLOCKED: receiver adoption journal is missing');
@@ -796,7 +815,7 @@ export function rebuildReceiverAdoption(options) {
   const sourceRoot = fs.realpathSync(options.sourceRoot);
   options = { ...options, sourceRoot };
   const oldDirectory = physicalTarget(sourceRoot, config.adoption.directory);
-  assertIgnoredPrivateDirectory(sourceRoot, oldDirectory);
+  assertIgnoredPrivateDirectory(sourceRoot, oldDirectory, physicalTarget(sourceRoot, config.loading.path_ref));
   assert(fs.existsSync(journalPath(oldDirectory)), 'adoption rebuild previous journal is missing');
   const initial = readChain(options.sealDirectory), anchor = initial.records.at(-1);
   assert(anchor && !initial.errors.length, 'adoption rebuild history is invalid');
@@ -832,7 +851,7 @@ export function rebuildReceiverAdoption(options) {
       const nextOptions = { ...options, adoption: receipt.next_adoption };
       const nextConfig = targetConfig(nextOptions);
       const nextDirectory = physicalTarget(sourceRoot, receipt.next_adoption.directory);
-      assertIgnoredPrivateDirectory(sourceRoot, nextDirectory);
+      assertIgnoredPrivateDirectory(sourceRoot, nextDirectory, physicalTarget(sourceRoot, nextConfig.loading.path_ref));
       return withAdoptionLock(nextDirectory, () => {
         const nextFile = journalPath(nextDirectory), journal = readJournal(nextFile);
         if (journal) {
@@ -951,7 +970,7 @@ export function adoptReceiverState(options) {
   const sourceRoot = fs.realpathSync(options.sourceRoot);
   options = { ...options, sourceRoot };
   const directory = physicalTarget(sourceRoot, config.adoption.directory);
-  assertIgnoredPrivateDirectory(sourceRoot, directory);
+  assertIgnoredPrivateDirectory(sourceRoot, directory, physicalTarget(sourceRoot, config.loading.path_ref));
   fs.mkdirSync(directory, { recursive: true });
   const journalFile = journalPath(directory);
   const initialHistory = readChain(options.sealDirectory);

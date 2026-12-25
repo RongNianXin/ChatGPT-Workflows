@@ -92,6 +92,37 @@ check('PowerShell control flow and fewer assertions cannot qualify',()=>{
   for(const bad of [next+"exit 0\n",next.replace("'b', ",""),next.replace("'b'","'c'"),next.replace("'b'","$(exit 0)"),next.replace("'b'","'    '"),next.replace("'b'","'x’y'")])
     assert.equal(contracts([change(p,old,bad)]).profile,'Full');
 });
+const deskPath='实用小工具/Codex会话交接评估/windows-local/desk.html';
+const casePath='故障排查与解决经验/07-资源与进程问题/TRB-888-验收/SYS-TRB-888-验收.md';
+const caseIndexes=['故障排查与解决经验/README.md','故障排查与解决经验/README.en.md'];
+const caseRow='| '+String.fromCharCode(96)+'TRB-888'+String.fromCharCode(96)+' | Example | Resolved | [Case](<'+casePath.split('/').slice(1).join('/')+'>) |\n';
+const deskDelta=change(deskPath,'old','new');
+check('published examples, image prompts and desk guides have short checks',()=>{
+  for(const name of ['SHOWCASE.md','其他 Codex 技巧性提示词/【图片编辑】蒙版局部生成.md',
+    '实用小工具/Codex会话交接评估/windows-local/README.md'])
+    assert.equal(contracts([docs,change(name,'old','new')]).profile,'Contracts');
+});
+check('desk checks require review and cannot hide shared or executable changes',()=>{
+  const choice=contracts([docs,deskDelta]);
+  assert.equal(choice.profile,'SessionDesk');
+  assert.deepEqual(choice.review_paths,[deskPath]);
+  assert.equal(selectCandidate(choice).profile,'Full');
+  for(const p of ['.github/scripts/Receiver-State-Adoption.mjs','.github/scripts/Recover-CommanderAuthority.mjs',
+    '.github/scripts/Test-RepositoryValidationScope.mjs','.github/scripts/Build-WindowsSessionDesk.ps1',
+    '实用小工具/Codex会话交接评估/windows-local/extra.ps1'])
+    assert.equal(contracts([deskDelta,change(p,'before','after')]).profile,'Full');
+  for(const delta of [{before:null},{mode:'120000'},{mode:'100755'},{after:null}])
+    assert.equal(contracts([{...deskDelta,...delta}]).profile,'Full');
+});
+check('only the exact bilingual index target qualifies as a new case',()=>{
+  const article={...change(casePath,'old','case'),before:null};
+  const indices=caseIndexes.map(p=>change(p,'before',caseRow));
+  assert.equal(contracts([article,...indices]).troubleshooting,true);
+  assert.equal(contracts([article,indices[0]]).profile,'Full');
+  for(const p of [casePath.replace('888-验收.md','887-验收.md'),casePath.replace('验收.md','另稿.md'),casePath+'.ps1'])
+    assert.equal(contracts([{...article,path:p},...indices]).profile,'Full');
+  assert.equal(contracts([article,...indices.map(i=>({...i,after:Buffer.from(caseRow+caseRow)}))]).profile,'Full');
+});
 const realManual=fs.readFileSync(path.join(root,manualPath),'utf8');
 const realMetadata=JSON.parse(fs.readFileSync(path.join(root,metadataPath),'utf8'));
 const tocStart=realManual.indexOf('## 目录\n'),tocEnd=realManual.indexOf('## 快速上手\n');
@@ -181,6 +212,29 @@ check('no tracked changes does not request a full test or certify a push',()=>{
   assert.equal(clean.profile,'NoTrackedChanges');
   assert.equal(clean.candidate_sha256,undefined);
   assert.equal(inspectRepositoryValidationScope(fixture,{additionalPaths:['explicit']}).profile,'Full');
+});
+check('new article review binds actual path, bytes, extras and index',()=>{
+  for (const p of caseIndexes) write(p,'Index\n');
+  write(deskPath,'old\n');
+  git(['add','--',...caseIndexes,deskPath]);
+  git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','known desk and case indexes']);
+  for (const p of caseIndexes) write(p,'Index\n'+caseRow);
+  write(casePath,'new case\n');
+  const select=(extras,reviewSha)=>inspectRepositoryValidationScope(fixture,{additionalPaths:extras,reviewSha});
+  const proposed=select([casePath]);
+  assert.equal(proposed.review_profile,'Contracts');
+  assert.equal(select([casePath],proposed.candidate_sha256).profile,'Contracts');
+  assert.equal(select([casePath,casePath],proposed.candidate_sha256).profile,'Full');
+  assert.equal(select([casePath,'untracked.txt'],proposed.candidate_sha256).profile,'Full');
+  write(casePath,'changed case\n');
+  assert.equal(select([casePath],proposed.candidate_sha256).profile,'Full');
+  write(casePath,'new case\n');
+  git(['add','--',...caseIndexes,casePath]);
+  const staged=select([],proposed.candidate_sha256);
+  assert.equal(staged.profile,'Full');
+  assert.equal(select([],staged.candidate_sha256).profile,'Contracts');
+  write(casePath,'drift\n');assert.equal(select([]).profile,'Blocked');write(casePath,'new case\n');
+  git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','indexed case']);
 });
 check('batch preserves distinct staged bytes, shared blobs, UTF-8 and header-like lines',()=>{
   write(pair[0],'中文\n123 blob 7\n');
@@ -280,7 +334,21 @@ const extraFunctions=['Test-CommanderDurableWorkflowContract','Test-CommanderBou
 const stubFunctions=[...functionNames,...extraFunctions].map(name=>'function '+name+' { Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "'+name+'" }').join('\n')+
   '\nfunction '+preflightName+' { Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "'+preflightName+
   '"; if ($env:REPOSITORY_SYNTHETIC_PREFLIGHT_FAIL) { throw "Synthetic preflight failure" } }';
-write('.github/scripts/Test-Repository.ps1',entry.replace('$validationSelection = @{ profile',stubFunctions+'\n$validationSelection = @{ profile'));
+const toolStubs=`
+function Test-TroubleshootingKnowledgeBase {
+    param([switch]$DocumentsOnly)
+    if (!$DocumentsOnly) { throw "Expected only the documentation checks" }
+    Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "case index"
+}
+function Test-SessionDeskCore { Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value "desk core" }
+function Test-SessionDeskBrowserRegressions {
+    param([switch]$PreflightOnly)
+    if ($env:REPOSITORY_SYNTHETIC_BROWSER_FAIL) { throw "Synthetic browser failure" }
+    $label = if ($PreflightOnly) { "browser dependency" } else { "browser suites" }
+    Add-Content -LiteralPath (Join-Path $repoRoot "branch.log") -Value $label
+}
+`;
+write('.github/scripts/Test-Repository.ps1',entry.replace('$validationSelection = @{ profile',stubFunctions+toolStubs+'\n$validationSelection = @{ profile'));
 write('runtime.mjs','old\n');write(manualPath,oldManual);
 git(['add','--','runtime.mjs',manualPath,'.github/scripts']);git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','branch harness']);write(manualPath,newManual);
 const executeBranch=(options=[],env=process.env,mode='Auto')=>spawnSync('pwsh',['-NoProfile','-File',path.join(fixture,'.github/scripts/Test-Repository.ps1'),...(mode ? ['-Mode',mode] : []),...options],{env,encoding:'utf8',windowsHide:true,timeout:30000});
@@ -298,6 +366,46 @@ check('actual Contracts branch invokes scope, rule and privacy checks and revali
   assert.match(result.stdout,/PASS \(contracts only/);
   assert.deepEqual(fs.readFileSync(log,'utf8').trim().split(/\r?\n/),[...functionNames,...extraFunctions,...extraLeaves,...leafNames]);
   write(manualPath,newManual);
+});
+check('PowerShell forwards the named new article and runs index checks after review',()=>{
+  const log=path.join(fixture,'branch.log');
+  fs.rmSync(log,{force:true});
+  const extra=casePath.replaceAll('888','889');
+  write(manualPath,oldManual);
+  for(const p of caseIndexes) write(p,'Index\n'+caseRow+caseRow.replaceAll('888','889'));
+  write(extra,'additional case\n');
+  const args=['-AdditionalPaths',extra];
+  const proposed=executeBranch(['-PlanOnly',...args]);
+  assert.equal(proposed.status,0,proposed.stderr);
+  const plan=JSON.parse(proposed.stdout);
+  assert.equal(plan.review_profile,'Contracts');
+  assert.deepEqual(plan.review_paths,[extra]);
+  const result=executeBranch([...args,'-ContractReviewSha256',plan.candidate_sha256]);
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/PASS \(contracts only/);
+  const called=fs.readFileSync(log,'utf8').trim().split(/\r?\n/);
+  assert.deepEqual(called,[...functionNames,'case index',...extraFunctions,...extraLeaves,...leafNames]);
+  fs.unlinkSync(path.join(fixture,extra));
+  for(const p of caseIndexes) write(p,'Index\n'+caseRow);
+  write(manualPath,newManual);
+});
+check('reviewed SessionDesk runs contracts, safe startup and browser checks; missing browser fails',()=>{
+  const log=path.join(fixture,'branch.log');
+  write(manualPath,oldManual);write(deskPath,'changed\n');
+  const proposed=inspectRepositoryValidationScope(fixture);
+  assert.equal(proposed.review_profile,'SessionDesk');
+  const args=['-ContractReviewSha256',proposed.candidate_sha256];
+  const missing=executeBranch(args,{...process.env,REPOSITORY_SYNTHETIC_BROWSER_FAIL:'1'});
+  assert.notEqual(missing.status,0);assert.match(missing.stderr,/Synthetic browser failure/);
+  fs.rmSync(log,{force:true});
+  const result=executeBranch(args);
+  assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/PASS \(SessionDesk/);
+  const called=fs.readFileSync(log,'utf8').trim().split(/\r?\n/);
+  assert.deepEqual(called,['browser dependency',...functionNames,...extraFunctions,...extraLeaves,...leafNames,preflightName,'desk core','browser suites']);
+  write(deskPath,'another change\n');
+  const stale=executeBranch(args);
+  assert.notEqual(stale.status,0);assert.match(stale.stderr,/复核摘要/);
+  write(deskPath,'old\n');write(manualPath,newManual);
 });
 check('preflight-only runs full prerequisites without starting the validation suites (stub harness)',()=>{
   const log=path.join(fixture,'branch.log');

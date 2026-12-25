@@ -40,4 +40,21 @@ $broken = Get-RecordShape '{"type":"event_msg","payload":{"type":"token_count","
 Assert-Value $broken.TopType 'event_msg' 'existing malformed classification'
 Assert-Value $broken.PayloadType 'token_count' 'existing malformed token classification'
 Assert-Value $broken.Record $null 'malformed record must not become valid'
+foreach ($partial in @(
+    '{"type":"compacted","payload":',
+    '{"type":"compacted","payload":{"type":"token_count"',
+    '{"type":"compacted","payload":{"type":"user_message"',
+    '{"payload":{"type":"compacted"},"type":"event_msg"',
+    '[{"type":"compacted"}]'
+)) {
+    $shape = Get-RecordShape $partial
+    Assert-Value $shape.Record $null 'unverified compaction must invalidate context observations'
+    Assert-Value $shape.TopType '' 'unverified compaction must not score'
+    Assert-Value $shape.PayloadType '' 'unverified compaction must not suppress parse warning'
+}
+$decoy = Get-RecordShape '{"payload":{"type":"compacted"},"type":"event_msg"}'
+Assert-Value $decoy.TopType 'event_msg' 'completed nested type is not a compaction'
+$large = Get-RecordShape ('  {"payload":{"data":"' + ('x' * 3MB) + '"},"type":"compacted"}')
+Assert-Value $large.TopType 'compacted' 'complete large snapshot with type last'
+Assert-Value ($null -ne $large.Record) $true 'complete snapshot parsed'
 Write-Host 'Session record shape regression: PASS (synthetic data only)'

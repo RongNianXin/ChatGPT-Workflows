@@ -1,7 +1,9 @@
 ﻿[CmdletBinding()]
 param([Parameter(Mandatory)][string]$TaskId, [Parameter(Mandatory)][string]$ReportPath,
 [ValidateSet('zh-CN','en-US')][string]$Language = 'zh-CN', [string]$MetadataPath,
-    [string]$CodexHome)
+    [string]$CodexHome, [switch]$WaitForDesk)
+# If the worker dies before its launcher holds our handle, exit without writing.
+if ($WaitForDesk -and [Console]::ReadLine() -cne 'START') { exit 1 }
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 try {

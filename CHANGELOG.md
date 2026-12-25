@@ -1,5 +1,79 @@
 # 变更记录
 
+## 2026-12-25.2 场景5A议定修改分工后继续执行
+
+操作者要求讨论并确定具体修改分工时，有权方达成一致后直接实施并验证。只征求意见、仅安排审查或要求先批准时仍按原要求停止。
+
+In scenario 5A, an operator request to agree who will make a specific change includes implementation and verification within existing authority. Advice-only requests, review assignments and explicit approval gates remain separate.
+
+## 2026-12-25.1 自动化随窗接续
+
+总指挥、专项和普通任务在主交接材料中列明自动化。旧模板缺清单时，正式附件提示待核。新版接手指令允许正常接手后按原标识逐项改投符合条件的任务并回读，保留暂停和进度。仅控制权接管不改绑。核清旧窗依赖后再建议归档。
+
+All handoffs now include a scoped automation inventory. Missing inventories are flagged for review in generated commander attachments. After a normal handoff, the updated operator instruction authorizes eligible in-place retargeting with readback, preserving pauses and progress. Control-only transfers exclude retargeting. Check remaining dependencies before recommending archival.
+
+## 2026-12-24 重大更新后的工作流评估
+
+[本项目工作流体检](AGENTS.md#本项目的工作流体检)补充重大更新提醒。现任总指挥工作时发现并核实后，按发布事件提醒一次。首次只读评估后，候选须经过反例和独立交叉审查，由操作者选定才实施。沿用06按需退役及原验证流程。未增加后台巡查或其他项目的必读步骤。条款检查覆盖提醒去重与审查、采纳边界，实际发布时的触发及换窗去重待观察。
+
+The [repository checkup](AGENTS.md#本项目的工作流体检) now covers major ChatGPT releases encountered during normal work. One notice per release offers a read-only assessment. Changes require independent review and explicit operator selection. No background checks or downstream project requirements were added. Text checks cover the approval boundaries. Live delivery and deduplication across handoffs remain unverified.
+
+## 2026-12-23.3 交接授权与封存后追加
+
+封存后普通成果仍可能追加。准备时标清需暂停写入的文件。接收时先核原文和新增内容，再按绑定选择入口。仅列必要文件的成果与列入封存来源的成果适用条件不同。操作者发送完整交接指令即可在列明范围内办理，不再重复索取肯定答复。旧指令不追溯扩权。
+
+The handoff prompt covers normal transfer and the specified restricted routes in one message. Receivers must verify append-only changes and distinguish sealed sources from separate required files. Existing authorizations keep their original scope.
+
+## 2026-12-23.2 补授权与保留登录
+
+[授权规则](总指挥工作流/第二代总指挥的工作模式/09-自动化授权与风险分级.md#authorization-continuity)明确要求在确需本人授权时直接说明用途、最小权限和操作入口。结束操作时释放控制，保留有效登录。未改变账号权限，实际会话能否跨重启保留取决于平台。
+
+The [authorization rule](总指挥工作流/第二代总指挥的工作模式/09-自动化授权与风险分级.md#authorization-continuity) puts the purpose, minimum permission and next step first when approval is needed. Releasing automation controls preserves valid sign-ins where supported. Account permissions are unchanged. Session persistence across restarts depends on the platform.
+
+## 2026-12-23.1 到点弹窗提醒
+
+[到点弹窗规则](总指挥工作流/第二代总指挥的工作模式/09-自动化授权与风险分级.md#scheduled-popup-reminder)要求先说明渠道限制。在可控渠道中，提醒默认保留到本人点 ×，不抢焦点，同一次到点只弹一次。未改客户端或系统设置，实际显示待验。
+
+The [scheduled pop-up rule](总指挥工作流/第二代总指挥的工作模式/09-自动化授权与风险分级.md#scheduled-popup-reminder) requires explaining channel limitations before scheduling. Where supported, the pop-up appears once per scheduled occurrence and stays visible without taking focus until the user clicks ×. No client or system settings changed. Desktop behavior remains unverified.
+
+## 2026-12-22.3 按改动范围安排同步检查
+
+本仓库在同步前区分已登记的文档、会话评估专项和全面验证。新增故障记录要核对双语索引，工具专项要实跑启动与无头浏览器测试。接管、权限和选检程序变化仍需全检。详见[测试分级](AGENTS.md#本仓库同步前的测试分级)。
+
+Local validation now checks indexed troubleshooting articles and runs focused Windows Session Desk tests for reviewed changes. Startup and browser checks are mandatory for that tool. Handoff behavior, authority and the validation selector still require the full suite. CI remains unchanged.
+
+## 2026-12-22 会话交接评估后台启动
+
+两个 Windows 入口启动后都会退出命令行，保护进程和服务在后台运行。隔离实测覆盖网页刷新、关页退出和手动退出，见 [TRB-024](故障排查与解决经验/07-资源与进程问题/TRB-024-会话评估启动黑窗/SYS-TRB-024-会话评估启动黑窗.md)。旧实例需退出后重新启动。下载包未更新。
+
+Both Windows launchers now release the console. Isolated tests covered reload, closing the last page and manual exit. Restart the running desk to apply the change. Published packages are unchanged.
+
+## 2026-12-22.2 分段反馈与阅读进度
+
+已加载新版工作流的总指挥、普通任务和专项任务，都按[本次所指的内容](总指挥工作流/第二代总指挥的工作模式/02-总指挥核心规则.md#operator-reading-context)处理追问。重提不代表不理解，漏列不代表取消，已发送不能证明已读。明确的异议、变更和重讲要求分别处理。检查包括既有任务、单项追问和画像关闭时的入口，不保存个人阅读位置。未同步其他项目或用户级设置。
+
+Follow-ups are interpreted in context. Repeating a point does not establish confusion, and leaving it out does not cancel an agreed requirement. The rule also covers continuing tasks without a personal profile. Checks verify the documented routes, not live adoption in other projects.
+
+## 2026-12-22.1 原图局部编辑默认保护其他像素
+
+已加载新版的工作流按修改意图启用[局部编辑规则](引用的外部工具/外部工具自动对接规范.md#masked-image-edit)。[局部编辑提示词](其他%20Codex%20技巧性提示词/【图片编辑】蒙版局部生成.md)和[通用生图模板](其他%20Codex%20技巧性提示词/【图片编辑】通用最高质量生图模板.md)都要求编辑前固定允许区，交付前核对区外零变化和区内目标。规则与复制正文已加入回归检查。数值样本和独立判读的结果见 [TRB-023](故障排查与解决经验/06-工具调用与上下文协议/TRB-023-局部改图越界/SYS-TRB-023-局部改图越界.md)。未重做历史图片，未修改全局设置或发布。
+
+Loaded workflows now protect all pixels outside the requested edit by default. Both standalone prompts require a fixed mask, exact comparison outside it and a separate check of the intended change. Checks covered prompt content and synthetic values. No historical images were reprocessed.
+
+## 2026-12-22 会话交接评估断线恢复
+
+正常关页仍按约 5 秒退出。异常断线按页面分别等待 90 秒，恢复后继续读取状态，不自动重放操作。双击启动器能在已连接的工作进程意外消失时清理该进程的查询，再尝试恢复一次。隔离测试复现了旧版误退并验证同页恢复，整机休眠待自然复核。见 [TRB-022](故障排查与解决经验/07-资源与进程问题/TRB-022-会话评估页面失联/SYS-TRB-022-会话评估页面失联.md)。未更新下载包。
+
+Session Desk allows 90 seconds for interrupted pages to reconnect. Normal closure keeps the five-second grace period. The launcher can recover a lost worker once after cleaning up its queries. Isolated tests verified same-tab recovery. A real sleep cycle remains unverified. Published packages are unchanged.
+
+## 2026-12-21 接管、工作台清单与场景说明
+
+仅控制权接管从前序记录保留历史限制，并在写入前检查接收方实际使用的文件。新增[接管故障复盘](故障排查与解决经验/09-交接与状态管理/TRB-020-接管登记后未能完成/SYS-TRB-020-接管登记后未能完成.md)。手册缩短复制框前的说明，保留原有 55 段提示词和发送对象，增加篇幅回归检查。
+
+Windows 会话交接评估减少后台刷新导致的漏点击，保存失败时显示错误并保护历史。隔离浏览器测试覆盖四个清单按钮、写入失败和重新加载。[工作台排查记录](故障排查与解决经验/09-交接与状态管理/TRB-021-会话评估清单操作无变化/SYS-TRB-021-会话评估清单操作无变化.md)已记录操作者确认恢复。新版源码在最后一页断开后自动退出，先等已开始的查询完成并保存。手动退出移至“更多”。本轮未发布新版安装包。
+
+Control-only handoffs retain historical restrictions and check actual receiver files before writing. The manual now has shorter introductions and keeps all 55 copy blocks. Windows Session Desk protects clicks during polling and history on failed saves. The browser tests used synthetic tasks. The operator confirmed the list works again. The updated source waits for accepted queries before exiting after the last tab closes. Manual exit is under More. Packaged downloads are unchanged.
+
 ## 2026-12-18 首页与里程碑展示
 
 中英文首页的最近更新随每批新内容刷新。重大更新同时维护[展示页](SHOWCASE.md#dialog-trigger)，本期展示如何在模拟换窗后避免重复提示。

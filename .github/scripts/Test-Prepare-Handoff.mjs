@@ -705,6 +705,9 @@ try {
     const baseline = { ...readGitWorkspaceBaseline(workspaceProbe, ['progress.md']), required_untracked: [{ path_ref: 'progress.md', sha256: sha256(fs.readFileSync(required)), reason: 'current progress evidence' }] };
     fs.writeFileSync(required, 'after\n', 'utf8');
     assert.ok(verifyWorkspaceBaseline(workspaceProbe, baseline).some(error => error === 'workspace required file drift: progress.md'));
+    const diagnose = path_ref => verifyWorkspaceBaseline(workspaceProbe, baseline, { progress: { path_ref } });
+    assert.match(diagnose('other.md').join(' '), /REQUIRED_EVIDENCE_RECHECK/);
+    assert.doesNotMatch(diagnose('progress.md').join(' '), /REQUIRED_EVIDENCE_RECHECK/);
   });
   check('live remote probe observes the advertised head instead of a stale draft value', () => {
     const remoteBare = path.join(temp, 'remote-probe.git');
@@ -961,7 +964,11 @@ try {
       assert.equal(result.receipt.reception_route.protocol, 'DIRECT_OPERATOR_V1');
       assert.equal(result.receipt.reception_route.entry, '.github/scripts/Takeover-Handoff.mjs');
       assert.deepEqual(result.receipt.reception_route.inherited_restrictions, restrictions);
-      assert.match(fs.readFileSync(input.finalPath, 'utf8'), /附件内的副本本身不是授权/);
+      const body = fs.readFileSync(input.finalPath, 'utf8');
+      assert.match(body, /附件内的副本本身不是授权/);
+      assert.match(body, /封存来源与独立必要成果/);
+      assert.match(body, /本条就是本次交接授权.*不再问我是否确认/);
+      assert.match(body, /不改变交接决定的普通成果追加/);
     }
   });
   for (const [number, historical, stale] of [

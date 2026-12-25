@@ -74,8 +74,28 @@ export function classifyNavigationChanges(changes, readCurrent) {
 }
 
 
-// Only existing files with a known local validator. No production code,
-// execution settings, schema, validation selector or new manifest members.
+const deskRoot = '实用小工具/Codex会话交接评估/';
+const deskFiles = new Set([
+  'Start-SessionDesk.cmd', 'check-codex-session.ps1', 'windows-local/Start-SessionDesk.cmd',
+  'windows-local/Start-SessionDesk.ps1', 'windows-local/Invoke-IsolatedAnalyzer.ps1',
+  'windows-local/Read-DeskMetadata.ps1', 'windows-local/desk.html'
+].map(p => deskRoot + p));
+const kbRoot = '故障排查与解决经验/';
+const kbIndex = [kbRoot + 'README.md', kbRoot + 'README.en.md'];
+// Only a canonical, indexed case article can enter as a new file.
+// A matching extension or an existing ID alone is insufficient.
+function caseArticle(p) {
+  const m = /^故障排查与解决经验\/0[1-9]-[\p{L}\d、-]+\/(TRB-\d{3})-[\p{L}\d、-]+\/(?:(?:SYS|HTTP-\d{3})-)?\1-[\p{L}\d、-]+\.md$/u.exec(p);
+  return m?.[1];
+}
+function indexedArticle(p, readCurrent) {
+  const id = caseArticle(p);
+  return id && kbIndex.every(index => {
+    const rows = readCurrent(index).toString('utf8').split(/\r?\n/).filter(row => row.startsWith('| `' + id + '` |'));
+    return rows.length === 1 && rows[0].endsWith('](<' + p.slice(kbRoot.length) + '>) |');
+  });
+}
+
 const contractTests = [
   '.github/scripts/Test-OperatorManualReferences.mjs',
   '.github/scripts/Test-OperatorManualExternalEntries.mjs',
@@ -83,7 +103,10 @@ const contractTests = [
 ];
 const entryPath = '.github/scripts/Test-Repository.ps1';
 const contracts = new Set([...allowed, ...contractTests, entryPath,
-  'README.md', 'README.en.md', 'AGENTS.md',
+  'README.md', 'README.en.md', 'SHOWCASE.md', 'AGENTS.md', ...kbIndex,
+  ...['README.md','README.en.md','windows-local/README.md','windows-local/README.en.md'].map(p => deskRoot + p),
+  '其他 Codex 技巧性提示词/【图片编辑】蒙版局部生成.md',
+  '其他 Codex 技巧性提示词/【图片编辑】通用最高质量生图模板.md',
   '其他 Codex 技巧性提示词/【万能咒语】第一性原理和对抗式审查.md',
   '其他 Codex 技巧性提示词/【万能咒语】通用复杂任务.md',
   '引用的外部工具/外部工具自动对接规范.md', '引用的外部工具/外部工具目录.md',
@@ -113,13 +136,21 @@ export function classifyContractChanges(changes, readCurrent) {
     if (!changes.length) return full('No contract delta');
     const changed = new Set(changes.map(c => c.path));
     const review = [];
+    const desk = changes.some(({path:p}) => deskFiles.has(p));
+    const kb = changes.some(({path:p}) => p.startsWith(kbRoot));
     for (const {path: p, before, after, mode} of changes) {
-      if (!contracts.has(p) || mode !== '100644' || !before?.length || !after?.length ||
-          before.includes(0) || after.includes(0) || before.equals(after)) return full('Unknown, empty, binary or mode-only delta');
+      const article = caseArticle(p);
+      if ((!contracts.has(p) && !deskFiles.has(p) && !article) || mode !== '100644' ||
+          !after?.length || after.includes(0) || (before === null ? !article :
+            !before?.length || before.includes(0) || before.equals(after))) return full('Unknown, empty, binary or mode-only delta');
       const text = b => new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(b);
-      const old = text(before), next = text(after);
+      const old = before === null ? '' : text(before), next = text(after);
+      if (article && !indexedArticle(p,readCurrent)) return full('Unverified troubleshooting article');
+      if (deskFiles.has(p) || before === null) review.push(p);
       if (p === entryPath && !onlyModelAssertions(old, next)) return full('Validation entry changed');
-      if (p === entryPath || p === 'AGENTS.md' || contractTests.includes(p)) review.push(p);
+      const sensitiveRule = p.startsWith(ruleRoot) && /^(?:02|04|09|10|11)-/.test(p.slice(ruleRoot.length));
+      if (p === entryPath || p === 'AGENTS.md' || contractTests.includes(p) ||
+          (sensitiveRule && normalizeVersion(old) !== normalizeVersion(next))) review.push(p);
       if (p === manifestPath) {
         const prev = json(before), curr = json(after);
         const shape = m => ({...m, rule_version:null, rules:m.rules.map(r => ({...r, sha256:null}))});
@@ -136,14 +167,15 @@ export function classifyContractChanges(changes, readCurrent) {
         }
       }
     }
-    return {profile:'Contracts', reason:'Known contract inputs only', review_paths:review};
+    return {profile:desk ? 'SessionDesk' : 'Contracts', review_paths:review, troubleshooting:kb,
+      reason:desk ? 'Contracts plus isolated Session Desk and browser checks' : 'Known contract inputs only'};
   } catch { return full('Unproven contract coverage'); }
 }
 
 export function selectCandidate(selection, reviewSha) {
-  if (selection.profile !== 'Contracts' || !selection.review_paths.length) return selection;
-  if (reviewSha && selection.candidate_sha256 === reviewSha) return selection;
-  return {...selection, ...full('Review listed diffs before using Contracts'), review_required:true};
+  if (!['Contracts','SessionDesk'].includes(selection.profile) || !selection.review_paths.length) return selection;
+  if (/^[0-9a-f]{64}$/.test(reviewSha) && selection.candidate_sha256 === reviewSha) return selection;
+  return {...selection, ...full('Review listed diffs before using the scoped checks'), review_required:true, review_profile:selection.profile};
 }
 
 // Bound the number of Git launches without reusing observations across requests.
@@ -236,13 +268,23 @@ export function inspectRepositoryValidationScope(root, { additionalPaths = [], r
     }
     if (layers[1].length && layers[2].length) return { profile: 'Blocked', reason: 'Index and worktree differ; tests cannot certify a different staged candidate' };
     if (hiddenIndexFlags) return { profile: 'Blocked', reason: 'Index flags may hide working changes; candidate consistency cannot be certified' };
-    if (additionalPaths.length) return full('Explicit new files require full validation');
-    const untrackedExcluded = git(['ls-files', '--others', '--exclude-standard', '-z']).toString('utf8').split('\0').filter(Boolean).length;
+    const untracked = new Set(git(['ls-files','--others','--exclude-standard','-z']).toString('utf8').split('\0').filter(Boolean));
+    const extras = new Set(additionalPaths);
+    if (extras.size !== additionalPaths.length) return full('Duplicate extra input');
+    for (const p of extras) {
+      if (!caseArticle(p) || !untracked.has(p) || paths.has(p)) return full('Unproven extra input');
+      paths.add(p);
+    }
+    const untrackedExcluded = untracked.size - extras.size;
     if (!paths.size) return {profile:'NoTrackedChanges', head, untracked_excluded:untrackedExcluded,
       reason:'No tracked changes. Check untracked files and unpushed commits separately. No checks certified.'};
-    if ([...paths].some(p => !contracts.has(p))) return { ...full('Changed path outside contract scope'), untracked_excluded: untrackedExcluded };
-    if (git(['diff','--no-ext-diff','--no-textconv','--no-renames','--summary','HEAD','--']).length)
-      return full('Addition, removal or file mode change');
+    const outside = [...paths].filter(p => !contracts.has(p) && !deskFiles.has(p) && !caseArticle(p));
+    if (outside.length) return { ...full('Changed path outside contract scope'), full_paths:outside, untracked_excluded:untrackedExcluded };
+    const diff = ['diff','--no-ext-diff','--no-textconv','--no-renames','HEAD'];
+    if (git([...diff,'--summary','--diff-filter=a','--']).length)
+      return full('Removal, type or file mode change');
+    const additions = new Set(git([...diff,'--name-only','--diff-filter=A','-z','--']).toString('utf8').split('\0').filter(Boolean));
+    if ([...additions].some(p => !caseArticle(p))) return full('Unverified addition');
     const readCurrent = p => {
       let current = root;
       for (const part of p.split('/')) {
@@ -253,10 +295,22 @@ export function inspectRepositoryValidationScope(root, { additionalPaths = [], r
       return fs.readFileSync(current);
     };
     const changes = [];
-    const sources = batchSources(git, head, paths);
+    const existing = new Set([...paths].filter(p => !extras.has(p) && !additions.has(p)));
+    const sources = existing.size ? batchSources(git, head, existing) : null;
     for (const p of paths) {
-      const {before,staged} = sources(p);
       const after = readCurrent(p), mode = '100644';
+      if (extras.has(p) || additions.has(p)) {
+        if (fs.statSync(path.join(root,p)).mode & 0o111) return full('Executable extra input');
+        const staged = additions.has(p);
+        if (staged) {
+          const row = git(['ls-files','--stage','-z','--',p]).toString('utf8');
+          if (!/^100644 [a-f0-9]{40,64} 0\t/.test(row) || !row.endsWith('\t'+p+'\0')) return full('Unsupported added file mode');
+          if (!git(['cat-file','blob',':'+p]).equals(after)) return {profile:'Blocked',reason:'Added file does not match staged bytes'};
+        }
+        changes.push({path:p, before:null, after, mode, staged_sha256:staged ? hash(after) : null});
+        continue;
+      }
+      const {before,staged} = sources(p);
       if (!staged.equals(before) && !staged.equals(after)) return {profile:'Blocked',reason:'Staged and working changes disagree'};
       if (before.equals(after) && !staged.equals(before)) return {profile:'Blocked',reason:'Staged changes hidden by worktree'};
       changes.push({ path: p, before, after, mode, staged_sha256: hash(staged) });
@@ -265,8 +319,8 @@ export function inspectRepositoryValidationScope(root, { additionalPaths = [], r
     const selection = navigation.profile === 'Navigation' ? navigation : classifyContractChanges(changes, readCurrent);
     const fingerprints = [...allowed].filter(p => fs.existsSync(path.join(root, p))).map(p => [p, hash(readCurrent(p))]);
     return selectCandidate({ ...selection, head, changed_count: paths.size, untracked_excluded: untrackedExcluded,
-      candidate_sha256: hash(JSON.stringify({ head, changes: changes.map(c => [c.path, hash(c.before), hash(c.after), c.staged_sha256]), fingerprints })),
-      coverage: 'Tracked HEAD/index/worktree candidate only; untracked files are not approved for staging or publication' }, reviewSha);
+      candidate_sha256: hash(JSON.stringify({ head, changes: changes.map(c => [c.path, c.before && hash(c.before), hash(c.after), c.staged_sha256]), fingerprints })),
+      coverage:'HEAD, index, working changes and named extras only. No staging or publication rights.' }, reviewSha);
   } catch {
     return fs.existsSync(root) ? {profile:'Blocked',reason:'Cannot verify repository state. Check Git reads and the index before retrying.'}
       : full('Repository evidence unavailable or ambiguous');
@@ -278,8 +332,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const flags = process.argv.slice(2);
   const review = flags.find(a => /^--review=[0-9a-f]{64}$/.test(a));
   if (flags[0] === '--snapshot') console.log(fullSnapshot(root,flags.slice(1)));
-  else if (flags.some(a => a !== '--additional-files' && a !== review)) { console.error('usage: node Inspect-RepositoryValidationScope.mjs [--additional-files] [--review=SHA256]'); process.exitCode = 2; }
+  else if (flags.some(a => a !== '--additional-files' && !a.startsWith('--extra=') && a !== review)) { console.error('usage: node Inspect-RepositoryValidationScope.mjs [--extra=PATH ...] [--review=SHA256]'); process.exitCode = 2; }
   else console.log(JSON.stringify(inspectRepositoryValidationScope(root, {
-    additionalPaths: flags.includes('--additional-files') ? ['explicit'] : [], reviewSha:review?.slice(9)
+    additionalPaths: flags.includes('--additional-files') ? ['explicit'] : flags.filter(a => a.startsWith('--extra=')).map(a => a.slice(8)), reviewSha:review?.slice(9)
   })));
 }

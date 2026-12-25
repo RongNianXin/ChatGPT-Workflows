@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { canonicalTakeoverPrompt, withReceptionInstructions } from './Prepare-Handoff.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -60,7 +62,63 @@ const runtimeFailureDocuments = {
   testing: read('docs/AUTOMATED_TESTING_LESSONS.md')
 };
 const ruleSection = (text, heading) => text.replace(/\r\n?/g, '\n')
-  .split(`${heading}\n`)[1]?.split(/\n#{1,3} /)[0] || '';
+  .split(`${heading}\n`)[1]?.split(/(?:^|\n)#{1,3} /)[0] || '';
+// An empty section can be followed immediately by another heading.
+if (ruleSection('### A\n### B\noutside', '### A') !== '') {
+  throw new Error('Empty rule section inherited the next heading');
+}
+// Prompt copies must stand on their own, including outside this repository.
+{
+  const tools = runtimeFailureDocuments.tools.replace(/\r\n?/g, '\n');
+  const route = ruleSection(tools, '### 1.1 统一按需选择与读取');
+  const anchor = '<a id="masked-image-edit"></a>\n#### 原图局部编辑（蒙版生图）';
+  const body = route.split(anchor)[1]?.split('\n\n沿用已有任务记录')[0] || '';
+  const policy = body.trim().split('\n\n').slice(1).join('\n\n').trim();
+  if (tools.split(anchor).length !== 2 ||
+      !route.split(anchor)[0].includes('选工具前就读[原图局部编辑](#masked-image-edit)') ||
+      !route.split(anchor)[0].includes('未提蒙版也默认锁定')) {
+    throw Error('Local image edits must route by intent before tool selection');
+  }
+  for (const [file, section] of [
+    ['00-第二代工作流总览.md', null],
+    ['02-总指挥核心规则.md', '### 标题级按需加载映射'],
+    ['05-模型选择与资源策略.md', '### 5.1 缓存、长上下文与图片']
+  ]) {
+    const text = section ? ruleSection(read(file), section) : read(file);
+    if (!text.includes('../../引用的外部工具/外部工具自动对接规范.md#masked-image-edit)')) {
+      throw Error('Missing image edit route in ' + file);
+    }
+  }
+  const required = ['在原图上修改，默认只改指定对象的指定属性', '仅借图参考另创新图时不套用',
+    '核准的无损前版', '只做获准整体变换的对照图', '独立回读或重建本轮基准', '最小允许区',
+    '只改色就只映射目标颜色', '不全图替换同色像素', '没有可核对的原件', '只暂停受影响的交付',
+    '编辑前核对并记录原件、基准图和蒙版', '二值蒙版',
+    '禁止用成品差异倒推蒙版', '只在允许区内生效', '空心圈内部不动', '不能直接交付模型重绘的整图',
+    '无损另存', '重新打开原件和实际交付文件', '按原精度逐像素比较全部通道', '全透明处的颜色',
+    '蒙版外变化像素数必须为 0', '任一通道相差 1 也失败', '蒙版内逐项核对', '不得当成完成稿'];
+  function checkCopy(markdown, standard=policy) {
+    const blocks = [...markdown.matchAll(/^`{3}text\n([\s\S]*?)^`{3}$/gm)];
+    if (blocks.length !== 1 || blocks[0][1].split(standard).length !== 2 ||
+        required.some(phrase => !standard.includes(phrase)) ||
+        /请直接生成图片|如果存在明显违背要求的问题/.test(blocks[0][1])) {
+      throw Error('Incomplete or conflicting local edit prompt');
+    }
+  }
+  for (const name of ['蒙版局部生成', '通用最高质量生图模板']) {
+    const raw = fs.readFileSync(path.join(root, '其他 Codex 技巧性提示词', '【图片编辑】' + name + '.md'), 'utf8').replace(/\r\n?/g, '\n');
+    checkCopy(raw);
+    // Synchronizing the same omission across all copies must still fail.
+    const omissions = required.map(phrase => [raw.replace(phrase,''), policy.replace(phrase,'')]);
+    for (const [bad, standard] of [...omissions, [raw.replace(policy, '') + '\n' + policy],
+      [raw.replace('必须为 0', '尽量为 0')], [raw.replace(policy, '请直接生成图片\n' + policy)]]) {
+      let rejected = false;
+      try { checkCopy(bad, standard); } catch { rejected = true; }
+      if (!rejected) throw Error('Accepted unsafe prompt mutation: ' + name);
+    }
+  }
+  console.log('Image edit routing and both standalone prompt copies: PASS');
+}
+
 const handoffHeading = '### 6.0.1 交接主快照与材料入口';
 const meaningAnchor = '<a id="handoff-meaning"></a>';
 const meaningTarget = '04-状态、目标变更与交接规范.md#handoff-meaning)';
@@ -71,7 +129,7 @@ const copyPrompt = heading => ruleSection(manualForHandoff, heading).match(/```t
 const handoffRequirements = [
   ['final material replay', meaningRule, ['核对具体对象，不能只对总数', '最后可证步骤', '从实际交付正文及必读材料还原', '只补交付，不重做业务']],
   ['commander sender', copyPrompt('### 场景 1C：旧总指挥准备移交身份'), ['最新纠正', '决定及理由', '回查入口及禁止重放项', '从最终主附件和必读材料反查']],
-  ['commander receiver', copyPrompt('### 场景 1D：新总指挥接手身份'), ['按最新纠正核对', '待验收和待回执', '未查明不重放', '完成回读前没有业务调度权']],
+  ['commander receiver', copyPrompt('### 场景 1D：新总指挥接手身份'), ['按最新纠正核对', '待验收和待回执', '未查明不重放', '完成回读前没有业务调度权', '本条就是本次交接授权', '不再问我是否确认', '不改变交接决定的普通成果追加', '保留新增内容', '不得借此修补中央与正式链的身份脱节']],
   ['task sender continuity', copyPrompt('### 场景 1E：普通任务移交对话'), ['验收条件', '在途和结果未知', '回查入口和禁止重放项', '什么仍有效', '失败尝试与重试条件']],
   ['task receiver continuity', copyPrompt('### 场景 1F：普通任务接手对话'), ['未被替代的要求', '累计预算和停止条件', '先只读查证，未查明不重放']],
   ['lightweight evidence', ruleSection(read('总指挥轻量交接启动配置.md'), '## 3. 第一次只读的最小读取链'), [meaningTarget, '疑似遗漏或将作高影响判断', '未查明不重放']],
@@ -252,6 +310,16 @@ for (const [label, documents] of isolationMutations) {
 }
 console.log(`Computer Use isolation contracts: PASS (5 routes, ${isolationMutations.length} mutation rejections; static prose only, no desktop or browser execution)`);
 const checks = [
+  ['timed pop-ups route independently of dialog triggers', ruleSection(read('02-总指挥核心规则.md'), '### 标题级按需加载映射'), [
+    '总指挥、普通任务和专项任务收到明确的到点弹窗要求时，包括既有任务中的追问',
+    '(09-自动化授权与风险分级.md#scheduled-popup-reminder)', '不能替代定时弹窗'
+  ]],
+  ['scheduled pop-up policy and desktop acceptance', ruleSection(read('09-自动化授权与风险分级.md'), '<a id="scheduled-popup-reminder"></a>\n### 到点弹窗提醒'), [
+    '仅在操作者明确安排到点弹窗时适用', '显示时长、取消或改期', '默认不设超时、不抢输入焦点', '直到本人点 × 才关闭',
+    '点击正文、切换应用或一次性调度结束都不撤窗', '按提醒和本次计划时间去重', '结果未知先查证，不重发',
+    '关窗不代表已读或事项完成', '不取消下一次已获准的周期提醒', '在安排前说明差距', '未经同意不降级',
+    '不靠重复推送、反复唤醒或私改系统设置补偿', '真实交互桌面', '超过普通通知时长且调度结束后仍可见', '手动点 × 后同次不重弹'
+  ]],
   ['all roles can discover optional private working conventions at the verified rule root', read('00-第二代工作流总览.md'), ['总指挥、普通任务和专项任务在首次加载或恢复时', '已核验的规则根定点检查同目录', '个人工作约定.local.md', '文件缺失或不可读时沿用公共规则']],
   ['shared overview routes research for every role', read('00-第二代工作流总览.md'), ['总指挥、普通任务和专项任务遇到需要查资料', '(docs/RESEARCH_SOURCES.md)']],
   ['search preferences preserve discovery, scope and evidence', read('docs/RESEARCH_SOURCES.md'), ['清单外', '只查这些来源', '内部项目名', '用户偏好分别标注', '独立证据', '待核']],
@@ -485,6 +553,38 @@ checks.push(['handoff content reconciles before sealing', `${read('01-操作者�
 checks.push(['handoff preflight closes before snapshot', `${read('01-操作者操作手册.md')}\n${read('02-总指挥核心规则.md')}\n${read('总指挥轻量交接启动配置.md')}`, ['场景 1B：交接预处理与收口判断', '不生成 `final-*`', '不存在“场景 EC”', '1B→1C', '本地与远端尚未同步', '低风险、可回滚']]);
 checks.push(['handoff identity gate rejects mis-sent commander prompt', `${read('00-第二代工作流总览.md')}\n${read('01-操作者操作手册.md')}\n${read('02-总指挥核心规则.md')}`, ['1C 是总指挥必经入口并自带最小可行性预检和身份硬门禁', '当前窗口不是总指挥，可能误发了场景 1C', '不得生成、覆盖、删除 `final-*`', '普通或专项任务即使收到 1C 提示词，也不得升级身份', '改用场景 1E/1F']]);
 checks.push(['handoff preparation does not require a successor', `${read('01-操作者操作手册.md')}\n${read('04-状态、目标变更与交接规范.md')}\n${read('交接阶段矩阵.md')}`, ['继任窗口、继任者身份和接收任务由操作者在后续交付阶段自行指定', '尚未指定继任者而全局阻断', '准备阶段不要求填写或核验继任者、接收窗口或候选任务 ID', '接收位置可访问、实际接手和复现由操作者指定接收方后', '候选任务 ID：不需要']]);
+// Test the actual copy blocks and attachment renderer, not a simulated scheduler.
+for (const [anchor, phrases] of [
+  ['commander-prepare', ['## 自动化交接清单', '已核无或待核', '不改调度']],
+  ['ordinary-handoff', ['## 自动化交接清单', '已核无才写', '查不全写', '剩余次数', '不改调度']],
+  ['commander-takeover', ['仅正常接管完成并回读后', '只改投本窗口', '限制接管不改绑', '旧窗能否归档']],
+  ['ordinary-takeover', ['旧窗口停止处理', '仅正常接手完成', '按原标识只改投', '暂停状态', '先查不重放', '不自行归档']]
+]) {
+  const section = read('01-操作者操作手册.md').split('<a id="scenario-' + anchor + '"></a>')[1]?.split('\n<a id=')[0];
+  const copy = section?.split('```text\n')[1]?.split('```')[0] || '';
+  checks.push(['automation transfer ' + anchor, copy, phrases]);
+}
+const automationRule = read('04-状态、目标变更与交接规范.md').split('### 自动化随窗接续')[1]?.split('\n### ')[0] || '';
+checks.push(['automation idempotence and archive boundary', automationRule, ['不再写', '无额外业务副作用', '缺授权只问缺项', '不盲回滚', '不证明已送达', '归档执行另核授权']]);
+const renderInventory = body => withReceptionInstructions(body, {}, canonicalTakeoverPrompt(workflow)).split('<!-- HANDOFF_RECEPTION:')[0];
+const inventoryTitle = '## 自动化交接清单';
+for (const input of ['旧材料', '~~~md\n' + inventoryTitle + '\n无\n~~~', inventoryTitle, inventoryTitle + '\n## 下一节\n证据']) {
+  assert.match(renderInventory(input), /## 自动化交接清单\s+待核。缺少盘点结果/);
+}
+const blankForm = read('07-总指挥交接记录模板.md').split(inventoryTitle)[1]?.split('## 紧凑核验基线')[0];
+assert.ok(blankForm?.includes('盘点结果'));
+for (const empty of [blankForm, '\n<!-- 仅注释 -->', '\r\n<!--\r\n有，示例\r\n-->\r\n## 下一节']) {
+  const rendered = renderInventory('  ' + inventoryTitle + empty);
+  assert.equal(rendered.split(inventoryTitle).length, 2);
+  assert.match(rendered, /待核。缺少盘点结果/);
+}
+const indentedInventory = '  ' + inventoryTitle + '\n已核无，依据为本任务回执';
+assert.equal(renderInventory(indentedInventory).trimEnd(), indentedInventory);
+for (const status of ['已核无，依据为本任务回执', '有，样例暂停，保留进度', '待核，记录不可读']) {
+  const original = inventoryTitle + '\r\n' + status + '\r\n## 后续\r\n保留';
+  assert.equal(renderInventory(original).trimEnd(), original);
+}
+assert.throws(() => renderInventory(inventoryTitle + '\n有\n' + inventoryTitle + '\n已核无'), /duplicate automation inventory/);
 checks.push(['handoff continuation and scoped automation', `${read('01-操作者操作手册.md')}\n${read('02-总指挥核心规则.md')}`, ['“继续”只有在上一轮明确给出可进入下一阶段且当前基线未漂移时才沿用', '只记录与本任务或项目有明确绑定证据的自动化', '不得扫描或列出账户级、其他项目或无绑定证据的自动化', '无；未扫描账户级任务']]);
 checks.push(['handoff baseline separates pinned snapshot, live epoch and adoption record', `${read('01-操作者操作手册.md')}\n${read('04-状态、目标变更与交接规范.md')}\n${read('总指挥轻量交接启动配置.md')}\n${read('交接阶段矩阵.md')}\n${read('07-总指挥交接记录模板.md')}`, ['rule_baseline', 'live_rule_epoch', '项目登记采用记录', '`RULE_REBASE_PENDING`', '`NEWER_COMPATIBLE`', '`AFFECTED_RECHECK`', '`SUPERSEDED_BY_RULE_REBASE`', '不要求操作者选择旧/新版本', '当前工具不会按数字自动寻找或切换旧版', '完整规则根']]);
 checks.push(['workflow enablement does not confuse rule source with project adoption', `${read('../工作流启用声明.md')}\n${fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8')}\n${read('规则刷新广播包.md')}\n${read('规则刷新接收回执模板.md')}`, ['RULE_SOURCE_STATUS', 'PROJECT_ADOPTION_RECORD', '项目登记旧指纹或待同步不否定规则刷新', 'RULE_ADOPTION_RECORD：SYNCED/SYNC_PENDING', '只有依赖控制面的动作标记 `UNKNOWN/BLOCKED`']]);
@@ -523,6 +623,10 @@ checks.push(['learning guidance covers connected and independent questions', rul
 checks.push(['positive methods receive a transfer and counterexample check', ruleSection(read('06-复盘与优化规则.md'), '### 经验分层与执行落点'), [
   '换一个领域', '不适用的反例', '有效做法或失败机制', '个人偏好按'
 ]]);
+checks.push(['5A implements agreed changes without expanding review authority', ruleSection(read('docs/EXECUTION_AND_INDEPENDENT_REVIEW.md'), '### 3.2 审查完成与实施交付'), [
+  '最后谁来优化规则', '直接按分工实施、回读、验证', '仅让审查者只读不限制原执行者', '只比较人选、分配审查工作', '等我批准再改', 'AI 自拟分工不能扩权'
+]]);
+checks.push(['5A copy block carries implementation intent', read('01-操作者操作手册.md').split('<a id="scenario-review-pair-create"></a>')[1]?.split('\n<a id=')[0]?.split('```text\n')[1]?.split('```')[0] || '', ['也算要求落实修改', '不停在汇报分工', '只分配审查工作不算要求修改']]);
 checks.push(['5A separates independent advice from permission to implement', ruleSection(read('docs/EXECUTION_AND_INDEPENDENT_REVIEW.md'), '### 3.2 审查完成与实施交付'), [
   '接收方独立判断', '当轮面向操作者的答复', '下一次操作者对话', '主动一次询问仍缺的授权',
   '已有有效授权按约实施', '明确拒绝、撤销或要求暂缓时遵从其决定', '不重复索权'
@@ -635,7 +739,7 @@ checks.push(['ordinary recipient ignores operator-assigned title during handoff'
 checks.push(['manual provides one explicit stop-and-transfer input', `${read('01-操作者操作手册.md')}\n${read('总指挥轻量交接启动配置.md')}`, ['正常换任只发一次', '我已根据交接来源记录确认并停止旧总指挥的调度', '内部准备轮换证据、登记并回读', '完成回读前没有业务调度权', '不再返回旧窗口索取', '请保持旧总指挥停止接收和执行新任务']]);
 checks.push(['takeover mints a fresh identity and never reuses outgoing writer or platform id', `${read('01-操作者操作手册.md')}\n${read('04-状态、目标变更与交接规范.md')}\n${read('总指挥轻量交接启动配置.md')}`, ['正式换任必须铸造全新身份', '新世代=接管前中央世代加一且不得复用', 'writer_id 必须新造并与前任不同', 'platform_task_id 必须来自当前接收窗口的实际平台探针', '禁止复用交接包或中央 CURRENT 中的旧值', 'RESOLVED_FROM_CURRENT_CONTROL_PLANE', '中央回读仍指向旧窗口身份时', '本窗口平台任务 ID', '中央仍指旧窗口或采用未完成时不得显示']]);
 checks.push(['compaction resumes from durable state without full re-read or identity re-verification', `${read('02-总指挥核心规则.md')}\n${read('10-自动状态索引规范.md')}`, ['上下文压缩后的恢复与增量读取', '不重复全文读取，也不重复确认身份', '重核范围限于受影响部分', '不逐文件全文重读', '不为修复一个缺陷引入新缺陷', '不损害其他功能']]);
-checks.push(['lightweight entry separates readiness from authority and hides internal preparation', read('总指挥轻量交接启动配置.md'), ['只表示材料通过', 'DIRECT_PREPARE_AVAILABLE', 'can_stop_old=true', '没有独立票据不称材料失败', '操作者只实际停旧并一次发送附件与1D', '不转交正常准备请求或票据']]);
+checks.push(['lightweight entry separates readiness from authority and hides internal preparation', read('总指挥轻量交接启动配置.md'), ['只表示材料通过', 'DIRECT_PREPARE_AVAILABLE', 'can_stop_old=true', '没有独立票据不称材料失败', '操作者只实际停旧并一次发送附件与1D', '不转交正常准备请求或票据', '普通接管运行 Takeover-Handoff.mjs', '受限接管按对应分支只读预演通过后才可提交', '重建候选只适用于普通路线', '仅独立必要成果追加时核 v2', '仅普通非控制来源追加时核 v4']]);
 checks.push(['lightweight handoff reuses deterministic checks without weakening control gates', read('总指挥轻量交接启动配置.md'), ['先定位唯一CURRENT', 'HISTORY仅在来源冲突或必要恢复时定点展开', '同实例已完整读取', '新实例独立读必要正文并核权', '无变化不再先重复运行组合入口', '--summary', '仍执行完整核验并保留全部错误', '锁内前后复核及完成回读保持', '历史日志按原渲染版本核验']]);
 checks.push(['shared role loading reuses only verified evidence from the same instance', fs.readFileSync(path.join(root, '引用的外部工具/外部工具自动对接规范.md'), 'utf8'), ['新实例独立读取所需角色正文', '同实例已有可核的完整读取记录', '实物、适用职责和依赖未变', '核目标、版本、实物、当前权限及原消费', '不继承其他实例“已读”']]);
 checks.push(['direct protocol preserves legacy intent and interrupted writes', read('04-状态、目标变更与交接规范.md'), ['接收方直接准备、受控提交与中断恢复', 'handoff-direct-transition-intent', 'schema v4', '所有受支持v3 prepare/recover/append', '第三种字节保留现场', '不自行授予跨任务发送权限', '不能代替修复后的新确认']]);
@@ -1188,6 +1292,39 @@ for (const [before, after] of [
 }
 if (hasMaintenanceGate(projectRules, retirement.replace('<a id="rule-retirement"></a>', '')))
   throw Error('Missing retirement anchor escaped');
+// Project-local release review is a separate, read-only entry into the existing checkup.
+const releaseHeading = '**ChatGPT 重大更新。**';
+const releaseMutations = [
+  ['既有中央工作项清单核对并记录', '临时记住'],
+  ['未答或拒绝不追问、不启动', '拒绝后再次询问'],
+  ['本类评估优先于普通体检的修正选项', '优先直接修正'],
+  ['笼统要求整体优化也不含写入', '整体优化即含写入'],
+  ['复杂方案另行独立终验', '复杂方案自行验收'],
+  ['仅本仓库现任总指挥', '所有工作窗口'],
+  ['自然获知线索时', '每次收到消息时'],
+  ['ChatGPT 主力模型换代或官方明确的重大产品升级', '仅有型号变化'],
+  ['不逐轮联网，不建后台任务', '每轮检查并后台巡查'],
+  ['分批开放及换窗只提醒一次', '分批开放及换窗另发提醒'],
+  ['替代普通体检问句', '再问一次普通体检'],
+  ['送达不明先核实', '送达不明就重发'],
+  ['首次授权仅限只读评估', '首次授权即可修改'],
+  ['只改变待评步骤', '同时更换模型及权限'],
+  ['证据不足不退役', '证据不足即可删除'],
+  ['各自独立判断后交叉审查', '自行检查'],
+  ['审查不全不落地', '审查不全也落地'],
+  ['只落实操作者明确选定的已审版本', '默认全部采纳'],
+  ['未批依赖拆开或暂停关联项', '依赖一律搭车'],
+  ['实质变化重审再确认', '变化自动接受']
+];
+function hasReleaseReview(project) {
+  const section = ruleSection(project, maintenanceHeading);
+  const parts = section.split(releaseHeading);
+  return parts.length === 2 && releaseMutations.every(([required]) => parts[1].includes(required));
+}
+if (!hasReleaseReview(projectRules)) throw Error('Missing project release reminder or operator selection gate');
+for (const [before, after] of releaseMutations) {
+  if (hasReleaseReview(projectRules.replace(before, after))) throw Error('Release review mutation escaped: ' + before);
+}
 const quickStart = read('总指挥轻量交接启动配置.md');
 const overview = read('00-第二代工作流总览.md');
 checks.push(
@@ -1623,6 +1760,45 @@ if (syncFixture.status !== 0) {
   process.exit(1);
 }
 console.log(syncFixture.stdout.trim());
+
+// Place the rule in the common intake path, not only in optional profile guidance.
+{
+  const section = ruleSection(read('02-总指挥核心规则.md'), '### 自然语言场景路由与最小加载包');
+  const followup = section.split('<a id="operator-reading-context"></a>')[1] || '';
+  const cases = [
+    ['partial reading', 'AI 已发送不代表操作者已读', '不推断已读或未读、懂或不懂、赞成或反对', '不能划定已读范围'],
+    ['repeat with new detail', '回应这次所问或并入新增要求', '不因答过就跳过'],
+    ['explicit objection or request', '明确质疑就核对证据', '明确要求重讲就换种说法'],
+    ['omission vs replacement', '没列出的已确认项继续保留', '未决的 AI 建议仍待确认，已否决项不恢复', '按新要求调整对应范围'],
+    ['ambiguous target', '不例行询问读到哪里', '只问影响决定的那一点', '不能据此认定授权或验收']
+  ];
+  function requireFollowup(text) {
+    for (const [name, ...parts] of cases) {
+      if (parts.some(part => !text.includes(part))) throw Error('Missing follow-up rule: ' + name);
+    }
+  }
+  requireFollowup(followup);
+  for (const [name, part] of cases) {
+    let rejected = false;
+    try { requireFollowup(followup.replace(part, '')); } catch { rejected = true; }
+    if (!rejected) throw Error('Accepted missing follow-up rule: ' + name);
+  }
+  for (const [file, heading, term] of [
+    ['10-自动状态索引规范.md', '### 5.0 空白任务的项目启用与动态身份判定', '各角色处理操作者后续消息'],
+    ['11-操作者协作画像规范.md', '## 4. 证据与表述门禁', '不能仅凭重复、漏列或阅读位置'],
+  ]) {
+    const entry = ruleSection(read(file), heading);
+    if (!entry.includes(term) || !entry.includes('02-总指挥核心规则.md#operator-reading-context)')) {
+      throw Error('Missing follow-up entry: ' + file);
+    }
+  }
+  if (!read('03-专项任务卡模板.md').includes('新建或已有专项按[10第5.0节](10-自动状态索引规范.md#50-空白任务的项目启用与动态身份判定)') ||
+      !ruleSection(read('02-总指挥核心规则.md'), '### 标题级按需加载映射').includes('既有任务的单项追问') ||
+      !ruleSection(read('10-自动状态索引规范.md'), '### 5.0 空白任务的项目启用与动态身份判定').includes('不依赖画像启用')) {
+    throw Error('The single follow-up path must reach existing tasks without a profile');
+  }
+  console.log('Follow-up evidence: PASS (5 static cases and omission checks, role and profile references)');
+}
 
 // The steering fixture is a small executable contract for the three regression
 // cases: additive steering, scoped cancellation, and a question that must

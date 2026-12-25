@@ -39,7 +39,7 @@ Compare the result with the attached `SHA256SUMS.txt`. Different hashes mean the
 - No fixed saved-task count limit; regression covers 20 tasks. Search, arrow ordering and Sort all are available, with order saved to disk. Refresh all runs at most two queries concurrently and restores the previous selection; an empty selection stays empty.
 - The latest successful score uses orange at 3-7 and red at 8-10, with advice to review a safe breakpoint. This is a query snapshot, not live state; old scores are explicitly historical.
 - Each task retains its latest successful basic output and detailed report per language. Reopening shows the original query time and a historical-snapshot notice; statistics update only on a new query.
-- **Closing the page does not stop the background service.** Select Exit tool at the top of the page when finished to stop this tool and its unfinished queries, without stopping Codex conversations. Bilingual hover help explains the button. Close the page after the prominent exit confirmation and use the launcher to restore saved tasks and results.
+- **With the updated source, just close the page.** The service exits about five seconds after its last page closes normally, allowing accepted queries to finish and save first. After sleep, allow the original page to reconnect. Choose **More → Exit tool** to cancel immediately. Published older builds still require manual exit.
 - An interrupted or failed refresh does not turn old history into a new success. Previously saved history remains available after reopening. A visible result does not mean the AI is currently running.
 
 ## Score and slider
@@ -87,4 +87,4 @@ Results are engineering guidance, not official thresholds or live status. Segmen
 
 Detailed reports and history can contain complete user input and local paths. They remain in `.local` and must not be published without review. ZIP files exclude private state. The service listens only on loopback and validates a random connection token. Exit does not stop other programs or Codex tasks. Preserve the analyzer’s integrity warnings; missing Token counts must not be treated as zero.
 
-<!-- README-SOURCE-SHA256: e2e35cda2a39894fe183605339d7b71b7e2cfbf9b117bb8f81cced4876dd78f9 -->
+<!-- README-SOURCE-SHA256: 1dbfa8aad654d7d4fa213481030d27e8185a9115cb63c289f130e485482417d6 -->
