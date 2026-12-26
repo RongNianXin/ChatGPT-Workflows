@@ -88,6 +88,43 @@ function caseArticle(p) {
   const m = /^故障排查与解决经验\/0[1-9]-[\p{L}\d、-]+\/(TRB-\d{3})-[\p{L}\d、-]+\/(?:(?:SYS|HTTP-\d{3})-)?\1-[\p{L}\d、-]+\.md$/u.exec(p);
   return m?.[1];
 }
+// Only opt-in publication areas. These documents have no runtime or rule-loader
+// role. A path match only makes a change eligible for digest-bound explicit review.
+function referencePath(p) {
+  const parts = p.split('/');
+  if (parts[0] === '其他 Codex 技巧性提示词' && parts[1] === '非隐私类个性化定制') parts.splice(0,2);
+  else if (['公开说明','vibeCoding相关经验总结'].includes(parts[0])) parts.shift();
+  else return false;
+  if (parts.length > 2 || !parts.at(-1).endsWith('.md')) return false;
+  const stem = parts.pop().slice(0,-3);
+  return [...parts,stem].every(s => /^[\p{L}\p{N}][\p{L}\p{N}_、（） -]{0,99}$/u.test(s) &&
+    s === s.trim() && s.normalize('NFC') === s && !/[Ａ-Ｚａ-ｚ０-９]/u.test(s) &&
+    !/^(?:agents?|claude|gemini|skill|instructions|system|rules|prompt|readme|copilot-instructions)$/i.test(s) &&
+    !/自用|私密|提示词|权限|配置|脚本|工作流|接管|自动化|密钥|规则/.test(s));
+}
+
+function plainReference(text) {
+  if (!text.trim() || text.length > 65536 || /[\p{Cf}\p{Cs}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]/u.test(text)) return false;
+  if (text.includes('\r') && /\r(?!\n)|(?<!\r)\n/.test(text)) return false;
+  // Reject markup that embeds code, links, directives or executable content.
+  if (/[<\\]|!\[|\]\s*[(\[]|^[ \t]*\[.*\]:|^[ >\t]*(?:---|\+\+\+)|^ {4}|^\t|~~~|```/mu.test(text)) return false;
+  if (/(?:javascript|data|file|https?):|(?:^|\s)(?:pwsh|powershell|cmd|curl|wget|sudo|bash|node|python|git)\s|(?:执行|运行)(?:以下|下列|此)?(?:脚本|命令)|(?:绕过|跳过|取消|无需)(?:人工)?(?:授权|审批|验证|全检)|(?:自动|直接)(?:推送|接管|提权)|凭据|私钥|密码|令牌/i.test(text)) return false;
+  return true;
+}
+
+function reviewableAddition(p) {
+  return caseArticle(p) || referencePath(p);
+}
+
+// Preserve both raw hashes. Only tolerate the normal Windows checkout mapping
+// for reviewed prose, never a filter rewrite, mixed endings or invalid UTF-8.
+function matchesCheckout(p, blob, disk) {
+  if (blob.equals(disk)) return true;
+  if (!referencePath(p) || blob.includes(13) || !disk.includes(13)) return false;
+  const text = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(disk);
+  return plainReference(text) && Buffer.from(text.replaceAll('\r\n','\n')).equals(blob);
+}
+
 function indexedArticle(p, readCurrent) {
   const id = caseArticle(p);
   return id && kbIndex.every(index => {
@@ -139,16 +176,18 @@ export function classifyContractChanges(changes, readCurrent) {
     const desk = changes.some(({path:p}) => deskFiles.has(p));
     const kb = changes.some(({path:p}) => p.startsWith(kbRoot));
     for (const {path: p, before, after, mode} of changes) {
-      const article = caseArticle(p);
-      if ((!contracts.has(p) && !deskFiles.has(p) && !article) || mode !== '100644' ||
-          !after?.length || after.includes(0) || (before === null ? !article :
+      const article = caseArticle(p), reference = referencePath(p);
+      if ((!contracts.has(p) && !deskFiles.has(p) && !article && !reference) || mode !== '100644' ||
+          !after?.length || after.includes(0) || (before === null ? !article && !reference :
             !before?.length || before.includes(0) || before.equals(after))) return full('Unknown, empty, binary or mode-only delta');
       const text = b => new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(b);
       const old = before === null ? '' : text(before), next = text(after);
       if (article && !indexedArticle(p,readCurrent)) return full('Unverified troubleshooting article');
-      if (deskFiles.has(p) || before === null) review.push(p);
+      if (reference && (!plainReference(next) || (before !== null && !plainReference(old)))) return full('Unverified reference content');
+      if (reference || deskFiles.has(p) || before === null) review.push(p);
       if (p === entryPath && !onlyModelAssertions(old, next)) return full('Validation entry changed');
-      const sensitiveRule = p.startsWith(ruleRoot) && /^(?:02|04|09|10|11)-/.test(p.slice(ruleRoot.length));
+      const sensitiveRule = (p.startsWith(ruleRoot) && /^(?:02|03|04|09|10|11)-/.test(p.slice(ruleRoot.length))) ||
+        p === '引用的外部工具/外部工具自动对接规范.md';
       if (p === entryPath || p === 'AGENTS.md' || contractTests.includes(p) ||
           (sensitiveRule && normalizeVersion(old) !== normalizeVersion(next))) review.push(p);
       if (p === manifestPath) {
@@ -167,7 +206,9 @@ export function classifyContractChanges(changes, readCurrent) {
         }
       }
     }
-    return {profile:desk ? 'SessionDesk' : 'Contracts', review_paths:review, troubleshooting:kb,
+    // A reference cannot confer its own risk assessment on neighboring inputs.
+    const reviewPaths = changes.some(c => referencePath(c.path)) ? [...changed] : review;
+    return {profile:desk ? 'SessionDesk' : 'Contracts', review_paths:reviewPaths, troubleshooting:kb,
       reason:desk ? 'Contracts plus isolated Session Desk and browser checks' : 'Known contract inputs only'};
   } catch { return full('Unproven contract coverage'); }
 }
@@ -272,19 +313,19 @@ export function inspectRepositoryValidationScope(root, { additionalPaths = [], r
     const extras = new Set(additionalPaths);
     if (extras.size !== additionalPaths.length) return full('Duplicate extra input');
     for (const p of extras) {
-      if (!caseArticle(p) || !untracked.has(p) || paths.has(p)) return full('Unproven extra input');
+      if (!reviewableAddition(p) || !untracked.has(p) || paths.has(p)) return full('Unproven extra input');
       paths.add(p);
     }
     const untrackedExcluded = untracked.size - extras.size;
     if (!paths.size) return {profile:'NoTrackedChanges', head, untracked_excluded:untrackedExcluded,
       reason:'No tracked changes. Check untracked files and unpushed commits separately. No checks certified.'};
-    const outside = [...paths].filter(p => !contracts.has(p) && !deskFiles.has(p) && !caseArticle(p));
+    const outside = [...paths].filter(p => !contracts.has(p) && !deskFiles.has(p) && !reviewableAddition(p));
     if (outside.length) return { ...full('Changed path outside contract scope'), full_paths:outside, untracked_excluded:untrackedExcluded };
     const diff = ['diff','--no-ext-diff','--no-textconv','--no-renames','HEAD'];
     if (git([...diff,'--summary','--diff-filter=a','--']).length)
       return full('Removal, type or file mode change');
     const additions = new Set(git([...diff,'--name-only','--diff-filter=A','-z','--']).toString('utf8').split('\0').filter(Boolean));
-    if ([...additions].some(p => !caseArticle(p))) return full('Unverified addition');
+    if ([...additions].some(p => !reviewableAddition(p))) return full('Unverified addition');
     const readCurrent = p => {
       let current = root;
       for (const part of p.split('/')) {
@@ -302,16 +343,19 @@ export function inspectRepositoryValidationScope(root, { additionalPaths = [], r
       if (extras.has(p) || additions.has(p)) {
         if (fs.statSync(path.join(root,p)).mode & 0o111) return full('Executable extra input');
         const staged = additions.has(p);
+        let stagedHash = null;
         if (staged) {
           const row = git(['ls-files','--stage','-z','--',p]).toString('utf8');
           if (!/^100644 [a-f0-9]{40,64} 0\t/.test(row) || !row.endsWith('\t'+p+'\0')) return full('Unsupported added file mode');
-          if (!git(['cat-file','blob',':'+p]).equals(after)) return {profile:'Blocked',reason:'Added file does not match staged bytes'};
+          const blob = git(['cat-file','blob',':'+p]);
+          stagedHash = hash(blob);
+          if (!matchesCheckout(p,blob,after)) return {profile:'Blocked',reason:'Added file does not match staged bytes'};
         }
-        changes.push({path:p, before:null, after, mode, staged_sha256:staged ? hash(after) : null});
+        changes.push({path:p, before:null, after, mode, staged_sha256:stagedHash});
         continue;
       }
       const {before,staged} = sources(p);
-      if (!staged.equals(before) && !staged.equals(after)) return {profile:'Blocked',reason:'Staged and working changes disagree'};
+      if (!staged.equals(before) && !matchesCheckout(p,staged,after)) return {profile:'Blocked',reason:'Staged and working changes disagree'};
       if (before.equals(after) && !staged.equals(before)) return {profile:'Blocked',reason:'Staged changes hidden by worktree'};
       changes.push({ path: p, before, after, mode, staged_sha256: hash(staged) });
     }

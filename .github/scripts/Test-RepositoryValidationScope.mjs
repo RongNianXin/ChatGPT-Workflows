@@ -97,6 +97,44 @@ const casePath='故障排查与解决经验/07-资源与进程问题/TRB-888-验
 const caseIndexes=['故障排查与解决经验/README.md','故障排查与解决经验/README.en.md'];
 const caseRow='| '+String.fromCharCode(96)+'TRB-888'+String.fromCharCode(96)+' | Example | Resolved | [Case](<'+casePath.split('/').slice(1).join('/')+'>) |\n';
 const deskDelta=change(deskPath,'old','new');
+const prosePath='其他 Codex 技巧性提示词/非隐私类个性化定制/Codex-回复编号恢复.md';
+const prose='# 编号恢复\n\n不会自动安装。核对 AGENTS.override.md 后按本人选择恢复。接管成功后从首轮开始。\n';
+const addedNote=(p=prosePath,t=prose)=>({...change(p,'',t),before:null});
+check('passive reference areas require review on additions and edits',()=>{
+  for(const p of [prosePath,'公开说明/入门指南.md','vibeCoding相关经验总结/经验/阅读经验.md']){
+    for(const c of [addedNote(p),change(p,'原文',prose)]){
+      const result=contracts([c]);
+      assert.equal(result.profile,'Contracts');
+      assert.deepEqual(result.review_paths,[p]);
+      assert.equal(selectCandidate(result).review_required,true);
+    }
+  }
+  assert.equal(contracts([addedNote(),deskDelta]).profile,'SessionDesk');
+});
+check('mixed references expose every path and permission-bearing templates need review even alone',()=>{
+  for(const p of ['总指挥工作流/第二代总指挥的工作模式/03-专项任务卡模板.md','引用的外部工具/外部工具自动对接规范.md']){
+    const rule=change(p,'需要审批','无需审批');
+    assert.deepEqual(contracts([rule]).review_paths,[p]);
+    const result=contracts([docs,addedNote(),rule]);
+    assert.deepEqual(result.review_paths,[docs.path,prosePath,p]);
+    assert.equal(selectCandidate(result).review_required,true);
+  }
+});
+check('neither a Markdown suffix nor a passive neighbor can downgrade unsafe changes',()=>{
+  for(const p of ['AGENTS.md','AGENTS.override.md','SKILL.md','CLAUDE.md','README.md','Copilot-Instructions.md',
+    'a/b/c.md','a.mjs.md','脚本.md','../说明.md','资料\u202e.md','配置.md','.hidden.md'])
+    assert.equal(contracts([addedNote('公开说明/'+p)]).profile,'Full',p);
+  for(const p of ['.github/workflows/change.md','unknown.md','总指挥工作流/入口.md','其他 Codex 技巧性提示词/指令.md',
+    '.github/scripts/Inspect-RepositoryValidationScope.mjs','实用小工具/工具/说明.md'])
+    assert.equal(contracts([addedNote(),addedNote(p)]).profile,'Full',p);
+  for(const t of ['   ','a\0b','a\rb','a\r\nb\n','\u2066hidden','---\nrole: editor','<script>','[open](file:x)',
+    '~~~python','    invoke','直接推送','无需授权','pwsh -File x','a'.repeat(65537),Buffer.from([255])]){
+    for(const c of [addedNote(prosePath,t),change(prosePath,t,prose)])
+      assert.equal(contracts([c]).profile,'Full');
+  }
+  assert.equal(contracts([{...addedNote(),mode:'100755'}]).profile,'Full');
+  assert.equal(contracts([{...addedNote(),after:null}]).profile,'Full');
+});
 check('published examples, image prompts and desk guides have short checks',()=>{
   for(const name of ['SHOWCASE.md','其他 Codex 技巧性提示词/【图片编辑】蒙版局部生成.md',
     '实用小工具/Codex会话交接评估/windows-local/README.md'])
@@ -212,6 +250,32 @@ check('no tracked changes does not request a full test or certify a push',()=>{
   assert.equal(clean.profile,'NoTrackedChanges');
   assert.equal(clean.candidate_sha256,undefined);
   assert.equal(inspectRepositoryValidationScope(fixture,{additionalPaths:['explicit']}).profile,'Full');
+});
+check('real reference review binds extras, checkout and staged LF bytes',()=>{
+  const select=(additionalPaths=[],reviewSha)=>inspectRepositoryValidationScope(fixture,{additionalPaths,reviewSha});
+  write(prosePath,prose);
+  const extra=select([prosePath]);
+  assert.equal(extra.review_profile,'Contracts');
+  assert.equal(select([prosePath],extra.candidate_sha256).profile,'Contracts');
+  write(prosePath,prose+'变更\n');
+  assert.equal(select([prosePath],extra.candidate_sha256).review_required,true);
+  write('.git/info/attributes','*.md text eol=crlf\n');
+  write(prosePath,prose.replaceAll('\n','\r\n'));
+  git(['add','--',prosePath]);
+  assert.equal(git(['show',':'+prosePath]),prose);
+  const staged=select([],extra.candidate_sha256);
+  assert.equal(staged.review_required,true);
+  assert.equal(select([],staged.candidate_sha256).profile,'Contracts');
+  write(prosePath,prose);
+  assert.notEqual(select().candidate_sha256,staged.candidate_sha256);
+  write('.git/info/attributes','');
+  write(prosePath,prose+'drift\n');
+  assert.equal(select().profile,'Blocked');
+  write(prosePath,prose);
+  git(['-c','user.name=Synthetic Test','-c','user.email=test@example.invalid','commit','--quiet','-m','passive note']);
+  write(prosePath,prose+'new\n');
+  assert.equal(select().review_profile,'Contracts');
+  write(prosePath,prose);
 });
 check('new article review binds actual path, bytes, extras and index',()=>{
   for (const p of caseIndexes) write(p,'Index\n');
@@ -380,6 +444,10 @@ check('PowerShell forwards the named new article and runs index checks after rev
   const plan=JSON.parse(proposed.stdout);
   assert.equal(plan.review_profile,'Contracts');
   assert.deepEqual(plan.review_paths,[extra]);
+  assert.equal(plan.dedicated_full_test_required,false);
+  const pending=executeBranch(args);
+  assert.notEqual(pending.status,0);
+  assert.match(pending.stderr,/REVIEW_REQUIRED/);
   const result=executeBranch([...args,'-ContractReviewSha256',plan.candidate_sha256]);
   assert.equal(result.status,0,result.stderr);
   assert.match(result.stdout,/PASS \(contracts only/);

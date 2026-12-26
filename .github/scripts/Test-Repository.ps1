@@ -1597,7 +1597,7 @@ if ($ContractReviewSha256 -and ($validationSelection.profile -notin @('Contracts
 }
 if ($validationSelection.profile -notin @('Navigation','Contracts','SessionDesk','Full','NoTrackedChanges')) { throw '无法识别检查范围，未开始验证。' }
 if ($PlanOnly) {
-    $validationSelection | Add-Member -NotePropertyName dedicated_full_test_required -NotePropertyValue ($validationSelection.profile -eq 'Full') -PassThru |
+    $validationSelection | Add-Member -NotePropertyName dedicated_full_test_required -NotePropertyValue ($validationSelection.profile -eq 'Full' -and !$validationSelection.review_required) -PassThru |
         ConvertTo-Json -Depth 5
     return
 }
@@ -1605,6 +1605,9 @@ if ($validationSelection.profile -eq 'NoTrackedChanges') {
     throw 'NO_TRACKED_CHANGES  没有已跟踪文件需要新提交。请另核未跟踪文件和未推送提交。本次未验收，也未判断远端是否一致。'
 }
 if ($validationSelection.profile -eq 'Full' -and !$PreflightOnly -and !$DedicatedFullTest) {
+    if ($validationSelection.review_required) {
+        throw 'REVIEW_REQUIRED  先用 -Mode Auto -PlanOnly 核对 review_paths。确认差额符合短检条件后，用 -ContractReviewSha256 传入本次 candidate_sha256。无法确认时保留全检。'
+    }
     throw 'FULL_TEST_PENDING  尚未开始全面测试。用 -Mode Auto -PlanOnly 查看范围。请先安排单独测试，确认当前没有重要或紧急任务并获准后再加 -DedicatedFullTest。'
 }
 # Fail before expensive suites when the requested browser dependency is absent.
