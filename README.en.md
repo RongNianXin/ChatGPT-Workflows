@@ -182,7 +182,7 @@ The privacy claims are auditable: the real profile stays in an exact `.gitignore
 
 ## Latest update · 2026-12-26
 
-The home page offers three starting points. A [handoff example](SHOWCASE.md#session-desk-example) uses a real screenshot to explain a score of 4/10. The workflow asks AI to check deliverables from the user's perspective. Download pages distinguish released packages from source. See the [contribution guide](CONTRIBUTING.md#report-a-problem) to report a problem. See the [changelog](CHANGELOG.md) and [troubleshooting guide](故障排查与解决经验/README.en.md).
+The full authority recovery test batch now has more time on slower runners. Individual checks are unchanged. The home page offers three starting points. A [handoff example](SHOWCASE.md#session-desk-example) uses a real screenshot to explain a score of 4/10. The workflow asks AI to check deliverables from the user's perspective. Download pages distinguish released packages from source. See the [contribution guide](CONTRIBUTING.md#report-a-problem) to report a problem. See the [changelog](CHANGELOG.md) and [troubleshooting guide](故障排查与解决经验/README.en.md).
 
 ## License
 
@@ -196,4 +196,4 @@ This project acknowledges the [LINUX DO](https://linux.do/) community and suppor
 
 For a reproducible issue, [search existing reports](https://github.com/RongNianXin/ChatGPT-Workflows/issues) first. Include your version, installation method, expected behavior and a minimal, sanitized example. Never post credentials, private conversations or local databases.
 
-<!-- README-SOURCE-SHA256: 1de6d7facae1af759d825d779fb9b83e671bbc356dabe1261826eb8bbbac3f4f -->
+<!-- README-SOURCE-SHA256: 1b886aa449c542ade2f4de378c388cdafcefe15808aba8d52d4c150cf65e940f -->

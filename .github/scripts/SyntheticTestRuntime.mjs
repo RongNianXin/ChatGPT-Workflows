@@ -11,10 +11,11 @@ const positive = (value, label) => {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error('Invalid ' + label);
   return value;
 };
-// The 117-case batch owns a separate budget. Filtered diagnostics and
-// individual workers keep the previous ceiling and cleanup reserve.
-export const authoritySuiteBudget = filtered => filtered ? 1800000 : 3600000;
-export const authorityWorkerBudget = left => Math.max(0, Math.min(1800000, left) - 10000);
+// A hosted run exhausted 60 minutes at 117/120. Allow the full batch
+// one extra worker window without extending diagnostics or individual cases.
+const authorityCaseWindowMs = 30 * 60 * 1000;
+export const authoritySuiteBudget = filtered => filtered ? authorityCaseWindowMs : 3 * authorityCaseWindowMs;
+export const authorityWorkerBudget = left => Math.max(0, Math.min(authorityCaseWindowMs, left) - 10000);
 
 // Keep exclusive CLI cases out of this queue. The slow final recovery used
 // to occupy the last worker alone for over nine minutes.

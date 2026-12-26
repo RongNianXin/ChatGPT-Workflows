@@ -27,7 +27,14 @@ await check('inactivity is scoped, monotonic and advisory', () => {
 await check('authority aggregate, case cap and cleanup reserve are independent', () => {
   assert.equal(authoritySuiteBudget(true), 1800000);
   const full = authoritySuiteBudget(false);
-  assert.equal(full, 3600000);
+  assert.equal(full, 90 * 60 * 1000);
+  // Replay both launch offsets from the hosted failure without waiting an hour.
+  for (const [elapsed, formerLimit] of [[3511472, 78528], [3549972, 40028]]) {
+    assert.equal(authorityWorkerBudget(3600000 - elapsed), formerLimit);
+    assert.equal(authorityWorkerBudget(full - elapsed), 1790000);
+  }
+  assert.equal(authorityWorkerBudget(full - 3600000), 1790000);
+  assert.equal(authorityWorkerBudget(full - 3600001), 1789999);
   assert.equal(authorityWorkerBudget(full), 1790000);
   assert.equal(authorityWorkerBudget(full - 1790000), 1790000);
   assert.equal(authorityWorkerBudget(50000), 40000);

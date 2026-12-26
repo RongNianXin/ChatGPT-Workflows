@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-26 权限恢复测试的整组时限
+
+[云端检查](https://github.com/RongNianXin/ChatGPT-Workflows/actions/runs/51833026868)在 120 项中完成 117 项后耗尽整组预算。扣除清理时间，两个在途用例分别只剩约 79 秒和 40 秒。完整权限恢复组上限从 60 分钟调整到 90 分钟。筛选运行及单项仍有 30 分钟上限，保留 10 秒清理余量、原并发和逐项验收。新增测试按当时的启动时点核对剩余时间。实际耗时因环境而异，云端结果以对应提交的检查为准。
+
+The [hosted run](https://github.com/RongNianXin/ChatGPT-Workflows/actions/runs/51833026868) exhausted its batch budget after 117 of 120 cases. Two workers had only about 79 and 40 seconds after the cleanup reserve. The full authority recovery batch now has 90 minutes instead of 60. Filtered runs and individual cases retain their 30-minute ceilings, with the same 10-second cleanup reserve, concurrency and receipt checks. Regression tests replay both launch offsets. Runtime varies by host. See the checks on each commit for hosted results.
+
 ## 2026-12-26 首页导航与示例
 
 中英文首页恢复宽封面和两列表格，保留三个使用入口。交接示例补充首次添加任务和识别旧结果的步骤。已在本地核对链接、双语对应及三种屏宽下的导航。预览使用本地渲染，线上显示及真人阅读效果待验证。本次不发布工具安装包。
